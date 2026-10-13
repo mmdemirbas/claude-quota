@@ -1,0 +1,31 @@
+#:schema ../ajans/schema/project-2.schema.json
+contract = 2
+
+[verbs]
+deploy = "Link it here, or cut a release"
+
+[operations.dev]
+summary = "Watch mode: tsc --watch"
+lifecycle = "service"
+
+[operations."dev stdin"]
+summary = "Pipe mock stdin and print what comes out"
+
+[operations.build]
+summary = "Compile TypeScript"
+
+[operations.test]
+summary = "Run tests"
+
+[operations.check]
+summary = "Run the linter (tsc --noEmit + eslint), and ajans.toml against ctl"
+
+[operations."deploy link"]
+summary = "Build and link as the global 'claude-quota' binary"
+target = "local:cli"
+
+# Pushes the branch, then a v* tag; .github/workflows/publish.yml publishes to npm.
+[operations."deploy release"]
+summary = "Bump, build, test, commit, push, tag - [patch|minor|major]; the tag publishes to npm"
+target = "registry:npm"
+effects = ["publishes"]

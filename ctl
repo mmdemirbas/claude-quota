@@ -1,62 +1,44 @@
 #!/usr/bin/env bash
 # claude-quota driver.
 #
-#   ./ctl                  the verbs, with what each one does
-#   ./ctl --list           the same, one `name<TAB>description` per line
-#   ./ctl <verb> --list    what that verb takes
+#   ./ctl                          the operations (declared in ajans.toml)
+#   ./ctl <verb> --list            what that verb takes
+#   ./ctl <verb> [target] [args]   run one
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERBS="dev	Watch mode, or a run against mock input
-build	Compile TypeScript
-test	Run tests
-check	Run the linter
-deploy	Link it here, or cut a release"
-
-qualifiers() {
-  case "$1" in
-    dev)    printf '%s\n' \
-      "watch	tsc --watch (default)" \
-      "stdin	Pipe mock stdin and print what comes out" ;;
-    deploy) printf '%s\n' \
-      "link	Build and link as the global 'claude-quota' binary (default)" \
-      "release	Bump, build, test, commit, push, tag - [patch|minor|major]" ;;
-    *)      return 1 ;;
-  esac
+op_dev() {
+  # `./ctl dev watch` was the old spelling of this; still accepted.
+  if [[ "${1:-}" == watch ]]; then shift; fi
+  npm run dev
 }
 
-list_for() {
-  local verb="$1"
-  if [[ -z "$verb" ]]; then printf '%s\n' "$VERBS"; return 0; fi
-  qualifiers "$verb" || { echo "no qualifiers: $verb" >&2; exit 1; }
+op_dev_stdin() { npm run test:stdin; }
+
+op_build() { npm run build; }
+op_test()  { npm test; }
+
+op_check() {
+  npm run lint
+  ./ctl --check
 }
 
-usage() {
-  echo "Usage: ./ctl <verb> [qualifier]"
-  echo ""
-  printf '%s\n' "$VERBS" | while IFS="$(printf '\t')" read -r name why; do
-    printf '  %-8s %s\n' "$name" "$why"
-  done
-  echo ""
-  echo "  What a verb takes:  ./ctl <verb> --list"
-}
-
-deploy_link() {
+op_deploy_link() {
   npm run build
   npm link
   echo "Installed. 'claude-quota' now points to $(pwd)/dist/index.js"
 }
 
-deploy_release() {
+op_deploy_release() {
   local bump="${1:-patch}"
 
   if [[ "$bump" != patch && "$bump" != minor && "$bump" != major ]]; then
-    echo "Usage: ./ctl deploy release [patch|minor|major]"
+    echo "✗ Usage: ./ctl deploy release [patch|minor|major]" >&2
     exit 1
   fi
 
   if ! git diff --quiet || ! git diff --cached --quiet; then
-    echo "Error: uncommitted changes — commit or stash first."
+    echo "✗ uncommitted changes — commit or stash first." >&2
     exit 1
   fi
 
@@ -88,42 +70,120 @@ deploy_release() {
   echo "Released v$VERSION — npm publish triggered by the v* tag."
 }
 
-cmd="${1:-}"; shift || true
+# >>> ajans runtime 1 >>>
+# Written by `ajans contract sync`; edits here are overwritten. The operations
+# are declared in ajans.toml and implemented above as op_<verb>[_<target>].
 
-case "$cmd" in
-  ''|-h|--help) usage; exit 0 ;;
-  --list)       list_for ""; exit 0 ;;
-esac
+_ajans_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-for arg in "$@"; do
-  [[ "$arg" == "--list" ]] || continue
-  list_for "$cmd"
-  exit 0
-done
+_ajans_fn() {
+	local name="op_$*"
+	name="${name// /_}"
+	name="${name//-/_}"
+	printf '%s' "${name//./_}"
+}
 
-case "$cmd" in
-  dev)
-    case "${1:-watch}" in
-      watch) npm run dev ;;
-      stdin) npm run test:stdin ;;
-      *)     echo "unknown: ./ctl dev $1  (./ctl dev --list)" >&2; exit 1 ;;
-    esac
-    ;;
-  build)  npm run build ;;
-  test)   npm test ;;
-  check)  npm run lint ;;
-  deploy)
-    sub="${1:-link}"; shift 2>/dev/null || true
-    case "$sub" in
-      link)    deploy_link ;;
-      release) deploy_release "$@" ;;
-      *)       echo "unknown: ./ctl deploy $sub  (./ctl deploy --list)" >&2; exit 1 ;;
-    esac
-    ;;
-  *)
-    echo "unknown command: $cmd" >&2
-    echo "" >&2
-    usage >&2
-    exit 1
-    ;;
-esac
+# Reads ajans.toml with the first python3 that has tomllib. Modes: list [verb], keys.
+_ajans_toml() {
+	local py
+	if [[ ! -f "$_ajans_root/ajans.toml" ]]; then
+		printf '✗ no ajans.toml beside %s\n' "$_ajans_root/ctl" >&2
+		return 66
+	fi
+	for py in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+		if ! command -v "$py" >/dev/null 2>&1 || ! "$py" -c 'import tomllib' 2>/dev/null; then
+			continue
+		fi
+		"$py" - "$_ajans_root/ajans.toml" "$@" <<'PY'
+import re, sys, tomllib
+try:
+    with open(sys.argv[1], 'rb') as f:
+        manifest = tomllib.load(f)
+except tomllib.TOMLDecodeError as e:
+    sys.exit(f'✗ ajans.toml: {e}')
+ops, verbs = manifest.get('operations', {}), manifest.get('verbs', {})
+mode, rest = sys.argv[2], sys.argv[3:]
+if mode == 'keys':
+    for key in ops:
+        print('op_' + re.sub(r'[ .-]', '_', key))
+elif rest:
+    for key, op in ops.items():
+        verb, _, target = key.partition(' ')
+        if verb == rest[0] and target:
+            print(f"{target}\t{op.get('summary', '')}")
+else:
+    seen = []
+    for key in ops:
+        verb = key.partition(' ')[0]
+        if verb not in seen:
+            seen.append(verb)
+            print(f"{verb}\t{ops[verb]['summary'] if verb in ops else verbs.get(verb, '')}")
+PY
+		return
+	done
+	printf '✗ reading ajans.toml needs python3 3.11 or later (tomllib)\n' >&2
+	return 69
+}
+
+_ajans_check() {
+	local declared defined missing extra fn count noun
+	declared="$(_ajans_toml keys)" || return
+	declared="$(printf '%s\n' "$declared" | sort)"
+	defined="$(declare -F | awk '$3 ~ /^op_/ { print $3 }' | sort)"
+	missing="$(comm -23 <(printf '%s\n' "$declared") <(printf '%s\n' "$defined") | sed '/^$/d')"
+	extra="$(comm -13 <(printf '%s\n' "$declared") <(printf '%s\n' "$defined") | sed '/^$/d')"
+	if [[ -z "$missing" && -z "$extra" ]]; then
+		count="$(printf '%s\n' "$declared" | grep -c .)"
+		if [[ "$count" == 1 ]]; then noun=operation; else noun=operations; fi
+		printf '✓ ajans.toml and ctl agree: %s %s\n' "$count" "$noun"
+		return 0
+	fi
+	if [[ -n "$missing" ]]; then
+		while IFS= read -r fn; do printf '✗ declared, no function: %s\n' "$fn" >&2; done <<<"$missing"
+	fi
+	if [[ -n "$extra" ]]; then
+		while IFS= read -r fn; do printf '✗ function, not declared: %s\n' "$fn" >&2; done <<<"$extra"
+	fi
+	return 1
+}
+
+_ajans_main() {
+	case "${1:-}" in
+	'' | --list | -h | --help)
+		_ajans_toml list
+		return
+		;;
+	--check)
+		_ajans_check
+		return
+		;;
+	esac
+	if [[ "${2:-}" == --list ]]; then
+		_ajans_toml list "$1"
+		return
+	fi
+	local fn
+	if [[ $# -ge 2 ]]; then
+		fn="$(_ajans_fn "$1 $2")"
+		if declare -F "$fn" >/dev/null; then
+			shift 2
+			"$fn" "$@"
+			return
+		fi
+	fi
+	fn="$(_ajans_fn "$1")"
+	if declare -F "$fn" >/dev/null; then
+		shift
+		"$fn" "$@"
+		return
+	fi
+	if declare -F | awk -v p="$fn"_ '$3 ~ "^" p { found = 1 } END { exit !found }'; then
+		printf '✗ %s needs a target: ./ctl %s --list\n' "$1" "$1" >&2
+	else
+		printf '✗ %s: not an operation of this project (./ctl --list)\n' "$*" >&2
+	fi
+	return 64
+}
+
+_ajans_main "$@"
+# <<< ajans runtime <<<
