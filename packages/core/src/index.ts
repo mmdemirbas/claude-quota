@@ -29,6 +29,12 @@ export { readReadings, appendReading, lastReadingAt } from './readings.js';
 // cadence. Not part of the protocol proper.
 export { ensureProfileCached, getCreditGrant, readProfileCache, type ProfileData } from './profile.js';
 
+// The OAuth credential this config directory owns, for a caller that talks to
+// another account endpoint itself. Read-only: refreshing belongs to Claude
+// Code, which writes the renewed credential back where this reads it. Expired
+// reads as null.
+export { readCredentials, type Credentials } from './credentials.js';
+
 // Where everything lives. Exported so a caller can show the path in a
 // diagnostic rather than hardcoding it.
 export {
