@@ -144,6 +144,17 @@ describe('getPlanName', () => {
     assert.equal(getPlanName('MAX'), 'Max');
   });
 
+  // Renamed in November 2026; the tier ids stayed as they were.
+  test('names the Max tiers as they are sold now', () => {
+    assert.equal(getPlanName('claude_max', 'default_claude_max_5x'), 'Max');
+    assert.equal(getPlanName('claude_max', 'default_claude_max_20x'), 'Ultra');
+    assert.equal(getPlanName('max', 'default_claude_ultra'), 'Ultra');
+  });
+
+  test('keeps an unlisted multiplier visible rather than dropping it', () => {
+    assert.equal(getPlanName('claude_max', 'default_claude_max_10x'), 'Max 10x');
+  });
+
   test('recognises Pro plan', () => {
     assert.equal(getPlanName('claude_pro'), 'Pro');
     assert.equal(getPlanName('PRO'), 'Pro');

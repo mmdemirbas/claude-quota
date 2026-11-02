@@ -144,14 +144,30 @@ export function readCredentials(now: number = Date.now()): Credentials | null {
   return readFromKeychain(now) ?? readFromFile(now);
 }
 
+/**
+ * The name Anthropic sells a Max tier under, by its usage multiplier.
+ *
+ * No API returns a plan's display name: the profile carries only ids
+ * (`organization_type: claude_max`, `rate_limit_tier: default_claude_max_20x`),
+ * and Claude Code 2.1.311 keeps its own hardcoded names too. So the names
+ * live here, in one table. The ids did not change when the plans were renamed
+ * (November 2026: "Max 5x" became "Max", "Max 20x" became "Ultra"), so this is
+ * the only line a rename touches; a multiplier not listed reads as "Max 7x"
+ * rather than as nothing.
+ */
+const MAX_TIER_NAMES: Record<string, string> = { '5': 'Max', '20': 'Ultra' };
+
 /** Derive plan name from subscription type and optional rate-limit tier. */
 export function getPlanName(subscriptionType: string, rateLimitTier?: string): string | null {
   const lower = subscriptionType.toLowerCase();
   const tierLower = (rateLimitTier ?? '').toLowerCase();
-  // Multiplier is in rateLimitTier (e.g. "default_claude_max_5x" → "5x")
+  if (lower.includes('ultra') || tierLower.includes('ultra')) return 'Ultra';
+  // Multiplier is in rateLimitTier (e.g. "default_claude_max_5x" → "5")
   const multMatch = tierLower.match(/(\d+)x/) ?? lower.match(/(\d+)x/);
-  const mult = multMatch ? ` ${multMatch[1]}x` : '';
-  if (lower.includes('max') || tierLower.includes('max')) return `Max${mult}`;
+  if (lower.includes('max') || tierLower.includes('max')) {
+    if (multMatch === null) return 'Max';
+    return MAX_TIER_NAMES[multMatch[1]] ?? `Max ${multMatch[1]}x`;
+  }
   if (lower.includes('pro') || tierLower.includes('pro')) return 'Pro';
   if (lower.includes('team') || tierLower.includes('team')) return 'Team';
   if (!subscriptionType || lower.split(/[\s_-]+/).includes('api')) return null;

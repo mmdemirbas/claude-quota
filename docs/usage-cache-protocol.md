@@ -87,7 +87,7 @@ older implementation must not silently delete fields a newer one added.
 ```jsonc
 {
   "fetchedAt": 1787519955100,
-  "planName": "Max 20x",
+  "planName": "Ultra",
   "buckets": {
     "fiveHour":         { "utilization": 5, "resetsAt": "2026-08-24T01:00:00.436Z" },
     "sevenDay":         { "utilization": 8, "resetsAt": "2026-08-30T15:00:00.436Z" },
