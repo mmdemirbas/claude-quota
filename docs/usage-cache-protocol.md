@@ -1,6 +1,6 @@
 # Usage cache protocol
 
-A file protocol for sharing Claude subscription usage readings between
+A file protocol, version 1, for sharing Claude subscription usage readings between
 independent programs on one machine.
 
 The problem it solves: `GET /api/oauth/usage` is rate limited, and every tool
