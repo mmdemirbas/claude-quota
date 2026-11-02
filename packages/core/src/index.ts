@@ -27,7 +27,7 @@ export { readReadings, appendReading, lastReadingAt } from './readings.js';
 
 // Plan label and prepaid balance — same account, same directory, separate
 // cadence. Not part of the protocol proper.
-export { ensureProfileCached, getCreditGrant, readProfileCache, type ProfileData } from './profile.js';
+export { ensureProfileCached, getCreditGrant, readProfileCache, type FetchProfileFn, type ProfileData } from './profile.js';
 
 // The OAuth credential this config directory owns, for a caller that talks to
 // another account endpoint itself. Read-only: refreshing belongs to Claude

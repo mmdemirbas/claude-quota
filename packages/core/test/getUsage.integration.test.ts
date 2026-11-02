@@ -269,6 +269,43 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.equal(calls.count, 2, 'forceRefresh must bypass the cache');
   });
 
+  // ── The fetcher keeps the plan profile warm ───────────────────────────────
+  //
+  // Only the statusline refreshed the profile, so a machine whose sessions ran
+  // from a board kept a six-week-old profile and a stale plan name.
+
+  test('the participant that fetches usage refreshes a cold profile, and names the plan from it', async () => {
+    const asked: string[] = [];
+    const result = await getUsage({
+      fetcher: makeFetcher({ data: goodResponse }),
+      profileFetcher: async (token) => {
+        asked.push(token);
+        return {
+          organization: {
+            uuid: 'org-1',
+            organization_type: 'claude_max',
+            rate_limit_tier: 'default_claude_max_20x',
+          },
+        };
+      },
+    });
+    assert.deepEqual(asked, ['test-tok']);
+    assert.equal(result.data?.planName, 'Ultra');
+    assert.ok(fs.existsSync(path.join(usageDir(), 'profile.json')), 'the profile is cached for every participant');
+
+    // Warm now: the next fetch reads the file instead of asking again.
+    await getUsage({ forceRefresh: true, fetcher: makeFetcher({ data: goodResponse }), profileFetcher: async (token) => {
+      asked.push(token);
+      return null;
+    } });
+    assert.equal(asked.length, 1);
+  });
+
+  test('an injected usage transport asks for no profile unless one is injected too', async () => {
+    await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
+    assert.equal(fs.existsSync(path.join(usageDir(), 'profile.json')), false);
+  });
+
   // ── ANTHROPIC_BASE_URL is honoured but does not block the fetch ───────────
   //
   // A user routing Claude Code through a local token-rewriting proxy

@@ -103,7 +103,13 @@ function writeCreditGrantCache(creditGrant: number | null, timestamp: number): v
  * expiry shows the API's tier rather than one derived from a possibly stale
  * credential.
  */
-export async function ensureProfileCached(): Promise<void> {
+/** How the profile is asked for; injectable so a test never reaches the network. */
+export type FetchProfileFn = (accessToken: string) => Promise<ProfileApiResponse | null>;
+
+const fetchProfile: FetchProfileFn = (accessToken) =>
+  fetchJson<ProfileApiResponse>('/api/oauth/profile', accessToken);
+
+export async function ensureProfileCached(fetcher: FetchProfileFn = fetchProfile): Promise<void> {
   const now = Date.now();
   if (readProfileCache(now)) return;
 
@@ -121,7 +127,7 @@ export async function ensureProfileCached(): Promise<void> {
     // our acquisition, and the round trip would be wasted.
     if (readProfileCache(now)) return;
 
-    const profile = await fetchJson<ProfileApiResponse>('/api/oauth/profile', creds.accessToken);
+    const profile = await fetcher(creds.accessToken);
     const uuid = profile?.organization?.uuid;
     if (!uuid) return;
     writeProfileCache({

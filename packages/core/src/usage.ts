@@ -15,7 +15,7 @@ import {
 } from './cache.js';
 import { acquireFetchLock } from './lock.js';
 import { fetchApi } from './api.js';
-import { readProfileCache } from './profile.js';
+import { ensureProfileCached, readProfileCache, type FetchProfileFn } from './profile.js';
 import { appendReading } from './readings.js';
 import { writeFileSecure } from './secure-fs.js';
 import { debugPath } from './paths.js';
@@ -26,6 +26,12 @@ export type FetchApiFn = typeof fetchApi;
 export interface GetUsageOpts {
   forceRefresh?: boolean;
   fetcher?: FetchApiFn;
+  /**
+   * How the participant that fetches usage refreshes the plan profile. Defaults
+   * to the real endpoint; a caller that injects `fetcher` gets no profile
+   * refresh unless it injects this too, so a test never reaches the network.
+   */
+  profileFetcher?: FetchProfileFn;
 }
 
 function debugEnabled(): boolean {
@@ -150,7 +156,7 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
   const creds = readCredentials(now);
   if (!creds) return none;
 
-  const planName = livePlanName(now);
+  let planName = livePlanName(now);
   if (!planName) return none; // API-key user, not a subscription
 
   const lock = acquireFetchLock(now);
@@ -168,6 +174,24 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
   // mid-flight do not queue refreshes of their own. The reading is untouched:
   // nobody is shown a number that was not measured.
   bumpTimestamp(now);
+
+  /*
+   * The participant that fetches usage also keeps the plan profile warm.
+   *
+   * Only the statusline used to, so a machine where the statusline stopped
+   * running - its sessions driven from a board instead - kept a profile from
+   * 2026-09-21 for six weeks with a 24-hour TTL, and the plan name fell back to
+   * the credential's copy. Here it rides the one fetch a few minutes, under its
+   * own lock, and costs a file read when the profile is fresh. A failure leaves
+   * the old name; it is a label, not a measurement.
+   */
+  const realTransport = opts?.fetcher === undefined;
+  if (realTransport || opts?.profileFetcher !== undefined) {
+    try {
+      await ensureProfileCached(opts?.profileFetcher);
+      planName = livePlanName(now) ?? planName;
+    } catch { /* the name already in hand stands */ }
+  }
 
   let result;
   try {
