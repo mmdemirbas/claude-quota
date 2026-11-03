@@ -15,7 +15,7 @@ import {
 } from './cache.js';
 import { acquireFetchLock } from './lock.js';
 import { fetchApi } from './api.js';
-import { ensureProfileCached, readProfileCache, type FetchProfileFn } from './profile.js';
+import { ensureProfileCached, readProfileCache, warnProfileRefreshFailed, type FetchProfileFn } from './profile.js';
 import { appendReading } from './readings.js';
 import { writeFileSecure } from './secure-fs.js';
 import { debugPath } from './paths.js';
@@ -41,7 +41,8 @@ function debugEnabled(): boolean {
 /**
  * The plan name is a label, not a measurement.
  *
- * The profile API's `rate_limit_tier` is authoritative; the credential's copy
+ * The profile API's `plan_display_name` is the name itself, and its
+ * `rate_limit_tier` the next best thing; the credential's copy
  * can be stale after a plan change until Claude Code refreshes the OAuth
  * token. `skipCreds` matters on the cache-hit path: reading the credential
  * costs a Keychain invocation (~50-200 ms), which is not worth paying on every
@@ -51,7 +52,9 @@ function livePlanName(now: number, skipCreds = false): string | null {
   const profile = readProfileCache(now);
   if (profile?.rateLimitTier || profile?.organizationType) {
     const fromProfile = getPlanName(profile.organizationType ?? '', profile.rateLimitTier);
-    if (fromProfile) return fromProfile;
+    // The ids decide whether this is a subscription at all; given that it is,
+    // the profile's own name for the plan wins over the tier table.
+    if (fromProfile) return profile.planDisplayName ?? fromProfile;
   }
   if (skipCreds) return null;
   const creds = readCredentials(now);
@@ -183,14 +186,19 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
    * 2026-09-21 for six weeks with a 24-hour TTL, and the plan name fell back to
    * the credential's copy. Here it rides the one fetch a few minutes, under its
    * own lock, and costs a file read when the profile is fresh. A failure leaves
-   * the old name; it is a label, not a measurement.
+   * the old name - it is a label, not a measurement - and is reported
+   * (`warnProfileRefreshFailed`), so a name that has stopped being refreshed is
+   * visible rather than silent.
    */
   const realTransport = opts?.fetcher === undefined;
   if (realTransport || opts?.profileFetcher !== undefined) {
     try {
       await ensureProfileCached(opts?.profileFetcher);
       planName = livePlanName(now) ?? planName;
-    } catch { /* the name already in hand stands */ }
+    } catch (error) {
+      // The name already in hand stands. Not a token: the class and message only.
+      warnProfileRefreshFailed(error instanceof Error ? `${error.name}: ${error.message}` : 'unexpected failure');
+    }
   }
 
   let result;

@@ -157,6 +157,8 @@ export interface ProfileApiResponse {
     uuid?: string;
     organization_type?: string;
     rate_limit_tier?: string;
+    /** The plan as Anthropic names it ("Ultra"). Absent on older responses. */
+    plan_display_name?: string;
   };
 }
 
@@ -174,6 +176,8 @@ export interface ProfileCacheFile {
   orgUUID: string;
   rateLimitTier?: string;
   organizationType?: string;
+  /** `plan_display_name` from the profile. Absent in caches written before it was kept. */
+  planDisplayName?: string;
   timestamp: number;
 }
 

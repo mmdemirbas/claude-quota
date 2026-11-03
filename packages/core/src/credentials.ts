@@ -145,17 +145,49 @@ export function readCredentials(now: number = Date.now()): Credentials | null {
 }
 
 /**
- * The name Anthropic sells a Max tier under, by its usage multiplier.
+ * The names Anthropic sold the Max tiers under from November 2026, by usage
+ * multiplier. Data, not logic: the fallback for when the profile carries no
+ * display name.
  *
- * No API returns a plan's display name: the profile carries only ids
- * (`organization_type: claude_max`, `rate_limit_tier: default_claude_max_20x`),
- * and Claude Code 2.1.311 keeps its own hardcoded names too. So the names
- * live here, in one table. The ids did not change when the plans were renamed
- * (November 2026: "Max 5x" became "Max", "Max 20x" became "Ultra"), so this is
- * the only line a rename touches; a multiplier not listed reads as "Max 7x"
- * rather than as nothing.
+ * The profile API names the plan itself (`organization.plan_display_name`,
+ * "Ultra" on a 20x account, read 2026-11-04), and that is what `livePlanName`
+ * uses. This table answers only where that field is missing: an older profile
+ * cache, or the credential alone, which carries ids
+ * (`subscriptionType: max`, `rateLimitTier: default_claude_max_20x`) and no
+ * name. The ids did not change when the plans were renamed ("Max 5x" became
+ * "Max", "Max 20x" became "Ultra"), so a rename touches only this table; a
+ * multiplier not listed reads as "Max 7x" rather than as nothing.
  */
-const MAX_TIER_NAMES: Record<string, string> = { '5': 'Max', '20': 'Ultra' };
+export const MAX_TIER_NAMES: Readonly<Record<string, string>> = { '5': 'Max', '20': 'Ultra' };
+
+/**
+ * A Max-family plan whose multiplier nothing in hand states.
+ *
+ * Not "Max": since the rename that is the 5x tier's name, and an Ultra account
+ * whose profile carries `organization_type: claude_max` and no tier would read
+ * as the smaller plan. Not null either: null means "not a subscriber", which
+ * would stop `getUsage` from fetching at all.
+ */
+export const MAX_TIER_UNKNOWN = 'Max (tier unknown)';
+
+/**
+ * The labels one tier was sold under, mapped to its current one.
+ *
+ * `planName` is a label and changed with the November 2026 rename while the
+ * tier ids stayed put, so a record spanning the rename holds "Max 20x" and
+ * "Ultra" for the same plan. A reader comparing plans across time maps both
+ * through this. A bare "Max" from before the rename is left alone: it was
+ * written when no multiplier was known and cannot be resolved after the fact.
+ */
+export const RENAMED_PLAN_LABELS: Readonly<Record<string, string>> = {
+  'Max 5x': 'Max',
+  'Max 20x': 'Ultra',
+};
+
+/** A plan label as the tier is named today; any other label unchanged. */
+export function canonicalPlanName(label: string): string {
+  return RENAMED_PLAN_LABELS[label.trim()] ?? label.trim();
+}
 
 /** Derive plan name from subscription type and optional rate-limit tier. */
 export function getPlanName(subscriptionType: string, rateLimitTier?: string): string | null {
@@ -165,7 +197,7 @@ export function getPlanName(subscriptionType: string, rateLimitTier?: string): s
   // Multiplier is in rateLimitTier (e.g. "default_claude_max_5x" → "5")
   const multMatch = tierLower.match(/(\d+)x/) ?? lower.match(/(\d+)x/);
   if (lower.includes('max') || tierLower.includes('max')) {
-    if (multMatch === null) return 'Max';
+    if (multMatch === null) return MAX_TIER_UNKNOWN;
     return MAX_TIER_NAMES[multMatch[1]] ?? `Max ${multMatch[1]}x`;
   }
   if (lower.includes('pro') || tierLower.includes('pro')) return 'Pro';

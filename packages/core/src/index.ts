@@ -35,6 +35,16 @@ export { ensureProfileCached, getCreditGrant, readProfileCache, type FetchProfil
 // reads as null.
 export { readCredentials, type Credentials } from './credentials.js';
 
+// Plan labels as data: the tier table the name falls back to when the profile
+// carries no display name, and the labels one tier was sold under before the
+// November 2026 rename, for a reader comparing plans across time.
+export {
+  MAX_TIER_NAMES,
+  MAX_TIER_UNKNOWN,
+  RENAMED_PLAN_LABELS,
+  canonicalPlanName,
+} from './credentials.js';
+
 // Where everything lives. Exported so a caller can show the path in a
 // diagnostic rather than hardcoding it.
 export {

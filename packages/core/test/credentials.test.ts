@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { getPlanName, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName } from '../src/credentials.js';
+import { canonicalPlanName, getPlanName, MAX_TIER_UNKNOWN, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName } from '../src/credentials.js';
 
 const NOW = 1_700_000_000_000; // fixed reference timestamp (ms)
 
@@ -139,9 +139,14 @@ describe('readFromFile permission guard', { skip: !isPosix }, () => {
 });
 
 describe('getPlanName', () => {
-  test('recognises Max plan', () => {
-    assert.equal(getPlanName('claude_max_20'), 'Max');
-    assert.equal(getPlanName('MAX'), 'Max');
+  // "Max" is the 5x tier's name since the rename: a Max-family type with no
+  // multiplier must not claim it, or an Ultra account reads as the smaller plan.
+  test('does not name the tier of a Max plan whose multiplier is unknown', () => {
+    assert.equal(getPlanName('claude_max_20'), MAX_TIER_UNKNOWN);
+    assert.equal(getPlanName('MAX'), MAX_TIER_UNKNOWN);
+    assert.equal(getPlanName('claude_max'), MAX_TIER_UNKNOWN);
+    assert.equal(getPlanName('claude_max', ''), MAX_TIER_UNKNOWN);
+    assert.notEqual(getPlanName('claude_max'), null, 'still a subscriber');
   });
 
   // Renamed in November 2026; the tier ids stayed as they were.
@@ -232,5 +237,16 @@ describe('keychain service scoping', () => {
     assert.equal(keychainServiceName(), plain, 'normalisation must not split one account in two');
     process.env.CLAUDE_CONFIG_DIR = '/tmp/account-a/.claude/';
     assert.equal(keychainServiceName(), plain, 'a trailing slash is the same directory');
+  });
+});
+
+describe('canonicalPlanName', () => {
+  // Readers of a record spanning the November 2026 rename see both labels.
+  test('maps the labels a tier was sold under before the rename to its current one', () => {
+    assert.equal(canonicalPlanName('Max 20x'), 'Ultra');
+    assert.equal(canonicalPlanName('Max 5x'), 'Max');
+    assert.equal(canonicalPlanName('Ultra'), 'Ultra');
+    assert.equal(canonicalPlanName('Pro'), 'Pro');
+    assert.equal(canonicalPlanName(' Max 20x '), 'Ultra');
   });
 });

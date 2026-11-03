@@ -28,6 +28,22 @@ export interface ProfileData {
   orgUUID: string;
   rateLimitTier?: string;
   organizationType?: string;
+  /** The plan as the profile names it ("Ultra"); absent when the profile did not say. */
+  planDisplayName?: string;
+}
+
+/**
+ * A display name fit to print: a non-empty string with no control characters.
+ *
+ * It lands on a terminal (the statusline) and in a file other programs read,
+ * so a value carrying an escape sequence or a newline is dropped rather than
+ * passed on; the tier table then names the plan instead.
+ */
+export function displayNameOf(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const name = v.trim();
+  if (name === '' || /[\u0000-\u001f\u007f]/.test(name)) return undefined;
+  return name;
 }
 
 function readJson<T>(path: string, label: string): T | null {
@@ -65,6 +81,7 @@ export function readProfileCache(now: number): ProfileData | null {
     orgUUID: cache.orgUUID,
     rateLimitTier: cache.rateLimitTier,
     organizationType: cache.organizationType,
+    planDisplayName: displayNameOf(cache.planDisplayName),
   };
 }
 
@@ -74,6 +91,7 @@ function writeProfileCache(data: ProfileData, timestamp: number): void {
     orgUUID: data.orgUUID,
     rateLimitTier: data.rateLimitTier,
     organizationType: data.organizationType,
+    planDisplayName: data.planDisplayName,
     timestamp,
   };
   writeJson(profileCachePath(), cache);
@@ -109,6 +127,19 @@ export type FetchProfileFn = (accessToken: string) => Promise<ProfileApiResponse
 const fetchProfile: FetchProfileFn = (accessToken) =>
   fetchJson<ProfileApiResponse>('/api/oauth/profile', accessToken);
 
+/**
+ * Say that a profile refresh failed, and why.
+ *
+ * It used to fail silently: the plan name then fell back to whatever the
+ * credential or an old cache said, for as long as the failure lasted, and
+ * nothing on the machine showed that the name had stopped being refreshed.
+ * One line per failed attempt; the attempt is already bounded by the profile
+ * lock and the TTL. The reason never carries the token.
+ */
+export function warnProfileRefreshFailed(reason: string): void {
+  warn('profile refresh failed', { reason });
+}
+
 export async function ensureProfileCached(fetcher: FetchProfileFn = fetchProfile): Promise<void> {
   const now = Date.now();
   if (readProfileCache(now)) return;
@@ -127,13 +158,30 @@ export async function ensureProfileCached(fetcher: FetchProfileFn = fetchProfile
     // our acquisition, and the round trip would be wasted.
     if (readProfileCache(now)) return;
 
-    const profile = await fetcher(creds.accessToken);
-    const uuid = profile?.organization?.uuid;
-    if (!uuid) return;
+    let profile: ProfileApiResponse | null;
+    try {
+      profile = await fetcher(creds.accessToken);
+    } catch (error) {
+      // The class and message only: an error object can carry request options.
+      const reason = error instanceof Error ? `${error.name}: ${error.message}` : 'the request threw';
+      warnProfileRefreshFailed(reason);
+      return;
+    }
+    if (profile == null) {
+      // `fetchJson` folds a 429, an HTTP error, a timeout and a bad body into null.
+      warnProfileRefreshFailed('no usable answer (rate limit, HTTP error, timeout or unparseable body)');
+      return;
+    }
+    const uuid = profile.organization?.uuid;
+    if (!uuid) {
+      warnProfileRefreshFailed('the answer names no organization');
+      return;
+    }
     writeProfileCache({
       orgUUID: uuid,
       rateLimitTier: profile.organization?.rate_limit_tier,
       organizationType: profile.organization?.organization_type,
+      planDisplayName: displayNameOf(profile.organization?.plan_display_name),
     }, now);
   } finally {
     lock.release();

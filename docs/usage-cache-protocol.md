@@ -127,6 +127,17 @@ The codename-to-label mapping is inferred from `claude.ai/settings/usage`, not
 documented by Anthropic. It is metadata about presentation and belongs to the
 participant, not to this file.
 
+`planName` is a label, not a measurement (§8). Its values changed once without
+a version change: in November 2026 Anthropic renamed the Max tiers, "Max 5x" to
+"Max" and "Max 20x" to "Ultra", and kept the tier ids
+(`default_claude_max_5x`, `default_claude_max_20x`). The example above changed
+from "Max 20x" to "Ultra" for that reason. A reader comparing `planName` across
+time MUST treat the old and new label of one tier as one plan; the reference
+implementation exports the mapping as `RENAMED_PLAN_LABELS` and
+`canonicalPlanName`. A bare "Max" written before the rename named no
+multiplier and cannot be resolved after the fact. Since a renamed label is not
+a change in what the field means, `schemaVersion` stays 1.
+
 `error` is `null` on success, otherwise one of `rate-limited`, `network`,
 `timeout`, `parse`, or `http-<status>`.
 
@@ -385,9 +396,14 @@ the version. Anything that changes the meaning of an existing field does.
 
 ## 8. What this protocol does not cover
 
-- **Plan name resolution.** Derived from the profile API and the credential's
-  rate-limit tier; cached separately by the reference implementation. It is a
-  label, not a measurement.
+- **Plan name resolution.** Taken from the profile API's
+  `organization.plan_display_name` ("Ultra"), which names the plan itself.
+  Where that field is missing - an older profile cache, or the credential
+  alone, which carries only ids - the reference implementation falls back to a
+  table of the names the Max tiers were sold under from November 2026, by
+  multiplier (`MAX_TIER_NAMES`: 5x is "Max", 20x is "Ultra"), and to
+  "Max (tier unknown)" for a Max plan whose multiplier nothing states. It is
+  cached separately and is a label, not a measurement.
 - **Prepaid credit grant.** A separate endpoint on a different cadence.
 - **Projection.** Where a window lands by its reset is a modelling choice, not a
   reading, and participants legitimately disagree. Only measurements go in these

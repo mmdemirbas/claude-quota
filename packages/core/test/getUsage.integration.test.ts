@@ -301,6 +301,89 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.equal(asked.length, 1);
   });
 
+  test('names the plan from the profile\'s own display name over the tier table', async () => {
+    const result = await getUsage({
+      fetcher: makeFetcher({ data: goodResponse }),
+      profileFetcher: async () => ({
+        organization: {
+          uuid: 'org-1',
+          organization_type: 'claude_max',
+          // A multiplier the table does not list: only the display name is right.
+          rate_limit_tier: 'default_claude_max_7x',
+          plan_display_name: 'Ultra',
+        },
+      }),
+    });
+    assert.equal(result.data?.planName, 'Ultra');
+  });
+
+  test('a display name carrying control characters is dropped for the tier table', async () => {
+    const result = await getUsage({
+      fetcher: makeFetcher({ data: goodResponse }),
+      profileFetcher: async () => ({
+        organization: {
+          uuid: 'org-1',
+          organization_type: 'claude_max',
+          rate_limit_tier: 'default_claude_max_20x',
+          plan_display_name: 'Ultra\u001b[31m',
+        },
+      }),
+    });
+    assert.equal(result.data?.planName, 'Ultra');
+    const cached = JSON.parse(fs.readFileSync(path.join(usageDir(), 'profile.json'), 'utf8')) as Record<string, unknown>;
+    assert.equal(cached.planDisplayName, undefined);
+  });
+
+  test('a profile cache written before the display name was kept is still read', async () => {
+    fs.mkdirSync(usageDir(), { recursive: true, mode: 0o700 });
+    const file = path.join(usageDir(), 'profile.json');
+    fs.writeFileSync(file, JSON.stringify({
+      v: 2, orgUUID: 'org-1', rateLimitTier: 'default_claude_max_20x',
+      organizationType: 'claude_max', timestamp: Date.now(),
+    }), { mode: 0o600 });
+    const asked: string[] = [];
+    const result = await getUsage({
+      fetcher: makeFetcher({ data: goodResponse }),
+      profileFetcher: async (token) => { asked.push(token); return null; },
+    });
+    assert.deepEqual(asked, [], 'a warm v2 cache is not re-fetched');
+    assert.equal(result.data?.planName, 'Ultra');
+  });
+
+  // A failed refresh used to leave nothing behind: the plan name silently
+  // stopped being refreshed for as long as the failure lasted.
+  test('a failed profile refresh is reported once per attempt, without the token', async () => {
+    const lines: string[] = [];
+    const original = process.stderr.write.bind(process.stderr);
+    process.stderr.write = ((chunk: unknown): boolean => {
+      if (typeof chunk === 'string') lines.push(chunk);
+      return true;
+    }) as typeof process.stderr.write;
+    delete process.env.CLAUDE_QUOTA_SILENT;
+    try {
+      await getUsage({ fetcher: makeFetcher({ data: goodResponse }), profileFetcher: async () => null });
+      await getUsage({
+        forceRefresh: true,
+        fetcher: makeFetcher({ data: goodResponse }),
+        profileFetcher: async () => ({ organization: {} }),
+      });
+      await getUsage({
+        forceRefresh: true,
+        fetcher: makeFetcher({ data: goodResponse }),
+        profileFetcher: async () => { throw new Error('socket hang up'); },
+      });
+    } finally {
+      process.stderr.write = original;
+      process.env.CLAUDE_QUOTA_SILENT = '1';
+    }
+    const failures = lines.filter((line) => line.includes('profile refresh failed'));
+    assert.equal(failures.length, 3, failures.join(''));
+    assert.match(failures[0] ?? '', /no usable answer/);
+    assert.match(failures[1] ?? '', /names no organization/);
+    assert.match(failures[2] ?? '', /socket hang up/);
+    assert.ok(failures.every((line) => !line.includes('test-tok')), 'the token never reaches the log');
+  });
+
   test('an injected usage transport asks for no profile unless one is injected too', async () => {
     await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
     assert.equal(fs.existsSync(path.join(usageDir(), 'profile.json')), false);
