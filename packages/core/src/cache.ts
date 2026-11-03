@@ -3,6 +3,7 @@ import type {
   BucketKey,
   BucketReading,
   CacheEntry,
+  CloudCreditData,
   ExtraUsageData,
   Reading,
   UsageData,
@@ -90,6 +91,34 @@ function extraUsageOf(v: unknown): ExtraUsageData | null {
   };
 }
 
+/** `reported` read off disk: a list of strings, or unknown. */
+function reportedOf(v: unknown): string[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  return v.filter((key): key is string => typeof key === 'string');
+}
+
+/**
+ * The cloud credit read off disk, validated like the extra-usage state: a peer
+ * or a hand-edit must not put a negative or non-numeric amount in front of a
+ * renderer. null stays null (the API said none); anything unreadable is unknown.
+ */
+function cloudCreditOf(v: unknown): CloudCreditData | null | undefined {
+  if (v === null) return null;
+  if (v === undefined || typeof v !== 'object') return undefined;
+  const o = v as Record<string, unknown>;
+  const dollars = (x: unknown): number | null =>
+    typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null;
+  const limitDollars = dollars(o.limitDollars);
+  const usedDollars = dollars(o.usedDollars);
+  if (limitDollars === null || limitDollars === 0 || usedDollars === null) return undefined;
+  return {
+    limitDollars,
+    usedDollars,
+    remainingDollars: dollars(o.remainingDollars),
+    resetsAt: typeof o.resetsAt === 'string' && o.resetsAt !== '' ? o.resetsAt : null,
+  };
+}
+
 /** On-disk reading → the flat shape callers render from. */
 export function toUsageData(reading: Reading): UsageData {
   const data = {
@@ -98,6 +127,10 @@ export function toUsageData(reading: Reading): UsageData {
     fetchedAt: reading.fetchedAt,
     buckets: reading.buckets,
   } as UsageData;
+  const reported = reportedOf(reading.reported);
+  if (reported !== undefined) data.reported = reported;
+  const cloudCredit = cloudCreditOf(reading.cloudCredit);
+  if (cloudCredit !== undefined) data.cloudCredit = cloudCredit;
 
   for (const key of BUCKET_KEYS) {
     const flat = FLAT_BY_BUCKET[key];
@@ -142,13 +175,19 @@ export function toReading(
     buckets[key] = utilization === null && resetsAt === null ? null : { utilization, resetsAt };
   }
 
-  return {
+  const reading: Reading = {
     fetchedAt,
     planName: data.planName || null,
     buckets,
     extraUsage: data.extraUsage,
     error: data.apiError ?? null,
   };
+  // Optional and additive: written only when known, so "unknown" stays absent.
+  const reported = reportedOf(data.reported);
+  if (reported !== undefined) reading.reported = reported;
+  const cloudCredit = cloudCreditOf(data.cloudCredit);
+  if (cloudCredit !== undefined) reading.cloudCredit = cloudCredit;
+  return reading;
 }
 
 // ── Reading the entry ──────────────────────────────────────────────────────
@@ -167,7 +206,17 @@ function coerceReading(v: unknown): Reading | null {
         : {},
     extraUsage: extraUsageOf(o.extraUsage),
     error: (o.error ?? null) as Reading['error'],
+    ...optionalFieldsOf(o),
   };
+}
+
+function optionalFieldsOf(o: Record<string, unknown>): Pick<Reading, 'reported' | 'cloudCredit'> {
+  const out: Pick<Reading, 'reported' | 'cloudCredit'> = {};
+  const reported = reportedOf(o.reported);
+  if (reported !== undefined) out.reported = reported;
+  const cloudCredit = cloudCreditOf(o.cloudCredit);
+  if (cloudCredit !== undefined) out.cloudCredit = cloudCredit;
+  return out;
 }
 
 /**

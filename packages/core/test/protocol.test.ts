@@ -143,8 +143,11 @@ describe('usage cache protocol v1', { skip: !isPosix }, () => {
     const r = e.reading as Reading;
     assert.deepEqual(
       Object.keys(r).sort(),
-      ['buckets', 'error', 'extraUsage', 'fetchedAt', 'planName'],
+      // `reported` is the optional §2.1 field a successful fetch always writes;
+      // `cloudCredit` appears only when the API sent its field.
+      ['buckets', 'error', 'extraUsage', 'fetchedAt', 'planName', 'reported'],
     );
+    assert.ok(Array.isArray(r.reported));
     assert.equal(typeof r.fetchedAt, 'number');
     assert.equal(r.error, null);
 

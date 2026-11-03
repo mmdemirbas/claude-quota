@@ -1,4 +1,4 @@
-import type { ExtraUsageData, UsageApiResponse, UsageData } from './types.js';
+import type { CloudCreditData, ExtraUsageData, UsageApiResponse, UsageData } from './types.js';
 import {
   CACHE_RATE_LIMITED_BASE_MS,
   CACHE_RATE_LIMITED_JITTER,
@@ -121,4 +121,39 @@ export function parseExtraUsage(raw: UsageApiResponse['extra_usage']): ExtraUsag
     usedCredits,
     creditGrant: null, // filled later by getCreditGrant()
   };
+}
+
+/**
+ * The cloud credit, every field checked.
+ *
+ * null when the value is null (the API says there is none); undefined when the
+ * value is there but unreadable, which says nothing either way and must not be
+ * recorded as "no credit".
+ */
+export function parseCloudCredit(raw: unknown): CloudCreditData | null | undefined {
+  if (raw === null) return null;
+  if (typeof raw !== 'object') return undefined;
+  const o = raw as Record<string, unknown>;
+  const dollars = (x: unknown): number | null =>
+    typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null;
+  const limitDollars = dollars(o.limit_dollars);
+  const usedDollars = dollars(o.used_dollars);
+  if (limitDollars === null || limitDollars === 0 || usedDollars === null) return undefined;
+  const resets = typeof o.resets_at === 'string' ? parseDate(o.resets_at) : null;
+  return {
+    limitDollars,
+    usedDollars,
+    remainingDollars: dollars(o.remaining_dollars),
+    resetsAt: resets === null ? null : resets.toISOString(),
+  };
+}
+
+/** Which bucket fields the response carried as keys, null-valued or not. */
+export function reportedBuckets(
+  response: object,
+  fields: Readonly<Record<string, string>>,
+): string[] {
+  return Object.entries(fields)
+    .filter(([, field]) => Object.prototype.hasOwnProperty.call(response, field))
+    .map(([key]) => key);
 }

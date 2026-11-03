@@ -17,13 +17,27 @@
 
 /** Raw response from `GET /api/oauth/usage`. */
 export interface UsageApiResponse {
-  five_hour?: { utilization?: number; resets_at?: string };
-  seven_day?: { utilization?: number; resets_at?: string };
-  seven_day_sonnet?: { utilization?: number; resets_at?: string };
-  seven_day_opus?: { utilization?: number; resets_at?: string };
+  // Each may be sent as null: an Ultra account's five_hour is (2026-11-04).
+  five_hour?: { utilization?: number; resets_at?: string } | null;
+  seven_day?: { utilization?: number; resets_at?: string } | null;
+  seven_day_sonnet?: { utilization?: number; resets_at?: string } | null;
+  seven_day_opus?: { utilization?: number; resets_at?: string } | null;
   seven_day_oauth_apps?: { utilization?: number; resets_at?: string } | null;
   seven_day_cowork?: { utilization?: number; resets_at?: string } | null;
   seven_day_omelette?: { utilization?: number; resets_at?: string } | null;
+  /**
+   * The cloud-sessions bonus credit, under a codename. Inferred, like the other
+   * codenames: read 2026-11-04 as limit_dollars 250 (the Max amount) with
+   * resets_at 2026-11-05T07:59:00Z, which is the promotion's stated expiry
+   * (November 4, 11:59 PM PT; support.claude.com article 17152539).
+   */
+  iguana_necktie?: {
+    utilization?: number | null;
+    resets_at?: string | null;
+    limit_dollars?: number | null;
+    used_dollars?: number | null;
+    remaining_dollars?: number | null;
+  } | null;
   extra_usage?: {
     is_enabled?: boolean;
     monthly_limit?: number;
@@ -57,6 +71,17 @@ export const BUCKET_KEYS = [
 
 export type BucketKey = (typeof BUCKET_KEYS)[number];
 
+/** The API field each bucket is read from (protocol §2.1's table). */
+export const BUCKET_API_FIELDS: Record<BucketKey, string> = {
+  fiveHour: 'five_hour',
+  sevenDay: 'seven_day',
+  sevenDaySonnet: 'seven_day_sonnet',
+  sevenDayOpus: 'seven_day_opus',
+  sevenDayDesign: 'seven_day_cowork',
+  sevenDayRoutines: 'seven_day_oauth_apps',
+  sevenDayCode: 'seven_day_omelette',
+};
+
 /** Window length in ms for each bucket, for callers placing a reading on a timeline. */
 export const BUCKET_WINDOW_MS: Record<BucketKey, number> = {
   fiveHour: 5 * 60 * 60_000,
@@ -87,6 +112,21 @@ export type ExtraUsageData =
       creditGrant: number | null;
     };
 
+/**
+ * The cloud-sessions bonus credit, as the usage API reports it. Dollars.
+ *
+ * A one-time promotional balance, not a window: it does not refill, and
+ * `resetsAt` is when the promotion expires.
+ */
+export interface CloudCreditData {
+  limitDollars: number;
+  usedDollars: number;
+  /** null when the API did not state it; `limitDollars - usedDollars` is not the same claim. */
+  remainingDollars: number | null;
+  /** ISO 8601 instant the credit expires, or null when not stated. */
+  resetsAt: string | null;
+}
+
 /** A single measurement, as stored in `usage.json` and `readings.jsonl`. */
 export interface Reading {
   /** Unix ms at which the API answered. */
@@ -97,6 +137,20 @@ export interface Reading {
   extraUsage: ExtraUsageData | null;
   /** null on success. */
   error: ApiError | null;
+  /**
+   * Bucket keys whose API field was present in the response, whatever its value.
+   *
+   * A bucket value of null cannot say which of two things happened: the API
+   * sent the field as `null`, or did not send it. This records the first.
+   * Absent (undefined) means unknown: a failure, or a reading written before
+   * the field existed. Additive and optional, so `schemaVersion` stays 1.
+   */
+  reported?: string[];
+  /**
+   * The cloud-sessions bonus credit. null when the API sent the field as null;
+   * absent when it did not send it, or the reading predates the field.
+   */
+  cloudCredit?: CloudCreditData | null;
 }
 
 /** The whole of `usage.json`. */
@@ -149,6 +203,10 @@ export interface UsageData {
    * for a release that names the newest codename.
    */
   buckets?: Record<string, BucketReading | null>;
+  /** See `Reading.reported`: which bucket fields the API sent, null-valued or not. */
+  reported?: string[];
+  /** See `Reading.cloudCredit`. */
+  cloudCredit?: CloudCreditData | null;
 }
 
 /** Profile API response from `/api/oauth/profile`. */

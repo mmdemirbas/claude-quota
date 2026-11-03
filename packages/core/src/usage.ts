@@ -1,6 +1,7 @@
 import type { UsageData, UsageResult } from './types.js';
+import { BUCKET_API_FIELDS } from './types.js';
 import { readCredentials, getPlanName } from './credentials.js';
-import { clamp, parseDate, parseExtraUsage, jitteredBackoff } from './parse.js';
+import { clamp, parseCloudCredit, parseDate, parseExtraUsage, jitteredBackoff, reportedBuckets } from './parse.js';
 import {
   backoffUntil,
   bumpTimestamp,
@@ -262,6 +263,11 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
       code: clamp(result.data.seven_day_omelette?.utilization),
       codeResetAt: parseDate(result.data.seven_day_omelette?.resets_at),
       extraUsage: parseExtraUsage(result.data.extra_usage),
+      // Present-but-null and omitted both clamp to null above; this keeps them apart.
+      reported: reportedBuckets(result.data, BUCKET_API_FIELDS),
+      cloudCredit: Object.prototype.hasOwnProperty.call(result.data, 'iguana_necktie')
+        ? parseCloudCredit(result.data.iguana_necktie)
+        : undefined,
     };
 
     const reading = toReading(usage, now, priorBuckets());

@@ -124,6 +124,7 @@ export type {
   BucketKey,
   BucketReading,
   CacheEntry,
+  CloudCreditData,
   CreditGrantApiResponse,
   ExtraUsageData,
   ProfileApiResponse,
@@ -132,4 +133,4 @@ export type {
   UsageData,
   UsageResult,
 } from './types.js';
-export { BUCKET_KEYS, BUCKET_WINDOW_MS, SCHEMA_VERSION } from './types.js';
+export { BUCKET_API_FIELDS, BUCKET_KEYS, BUCKET_WINDOW_MS, SCHEMA_VERSION } from './types.js';

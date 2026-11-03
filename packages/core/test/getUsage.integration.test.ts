@@ -384,6 +384,88 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.ok(failures.every((line) => !line.includes('test-tok')), 'the token never reaches the log');
   });
 
+  // ── Which buckets the API sent, apart from their values ──────────────────
+  //
+  // `five_hour: null` and no five_hour at all both became a null bucket, so a
+  // reader could not tell "the API says this plan has none" from "the API did
+  // not say". The keys present are now recorded beside the values.
+
+  test('records which bucket fields the response carried, null-valued or not', async () => {
+    const result = await getUsage({
+      fetcher: makeFetcher({
+        data: {
+          five_hour: null,
+          seven_day: { utilization: 55, resets_at: new Date(Date.now() + 86400_000).toISOString() },
+          seven_day_opus: null,
+        },
+      }),
+    });
+    assert.equal(result.data?.fiveHour, null);
+    assert.deepEqual(result.data?.reported, ['fiveHour', 'sevenDay', 'sevenDayOpus']);
+    assert.deepEqual(readEntryFile().reading?.reported, ['fiveHour', 'sevenDay', 'sevenDayOpus']);
+    const log = readReadings();
+    assert.deepEqual(log[log.length - 1]?.reported, ['fiveHour', 'sevenDay', 'sevenDayOpus']);
+  });
+
+  test('records the cloud credit the response carries, in dollars', async () => {
+    const result = await getUsage({
+      fetcher: makeFetcher({
+        data: {
+          ...goodResponse,
+          iguana_necktie: {
+            utilization: 100,
+            resets_at: '2026-11-05T07:59:00+00:00',
+            limit_dollars: 250,
+            used_dollars: 250.107632,
+            remaining_dollars: 0,
+          },
+        },
+      }),
+    });
+    const expected = {
+      limitDollars: 250,
+      usedDollars: 250.107632,
+      remainingDollars: 0,
+      resetsAt: '2026-11-05T07:59:00.000Z',
+    };
+    assert.deepEqual(result.data?.cloudCredit, expected);
+    assert.deepEqual(readEntryFile().reading?.cloudCredit, expected);
+    // Served again from the cache, through the on-disk shape.
+    const again = await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
+    assert.deepEqual(again.data?.cloudCredit, expected);
+  });
+
+  test('keeps a null credit apart from an absent or unreadable one', async () => {
+    const nulled = await getUsage({ fetcher: makeFetcher({ data: { ...goodResponse, iguana_necktie: null } }) });
+    assert.equal(nulled.data?.cloudCredit, null);
+    const absent = await getUsage({ forceRefresh: true, fetcher: makeFetcher({ data: goodResponse }) });
+    assert.equal(absent.data?.cloudCredit, undefined);
+    assert.equal('cloudCredit' in (readEntryFile().reading ?? {}), false);
+    const garbled = await getUsage({
+      forceRefresh: true,
+      fetcher: makeFetcher({ data: { ...goodResponse, iguana_necktie: { limit_dollars: -1, used_dollars: 3 } } }),
+    });
+    assert.equal(garbled.data?.cloudCredit, undefined);
+  });
+
+  test('a reading written before the fields existed reads as unknown, not as none', async () => {
+    fs.mkdirSync(usageDir(), { recursive: true, mode: 0o700 });
+    const now = Date.now();
+    const reading = {
+      fetchedAt: now, planName: 'Ultra',
+      buckets: { fiveHour: null, sevenDay: { utilization: 5, resetsAt: null } },
+      extraUsage: null, error: null,
+    };
+    fs.writeFileSync(usageCachePath(), JSON.stringify({
+      schemaVersion: 1, timestamp: now, reading, lastGood: reading,
+      backoff: { rateLimitedCount: 0, retryAfterUntil: null },
+    }), { mode: 0o600 });
+    const result = await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
+    assert.equal(result.source, 'cache');
+    assert.equal(result.data?.reported, undefined);
+    assert.equal(result.data?.cloudCredit, undefined);
+  });
+
   test('an injected usage transport asks for no profile unless one is injected too', async () => {
     await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
     assert.equal(fs.existsSync(path.join(usageDir(), 'profile.json')), false);

@@ -98,7 +98,10 @@ older implementation must not silently delete fields a newer one added.
     "sevenDayCode":     null
   },
   "extraUsage": { "enabled": false },
-  "error": null
+  "error": null,
+  "reported": ["fiveHour", "sevenDay", "sevenDaySonnet", "sevenDayOpus"],
+  "cloudCredit": { "limitDollars": 250, "usedDollars": 250.1, "remainingDollars": 0,
+                   "resetsAt": "2026-11-05T07:59:00.000Z" }
 }
 ```
 
@@ -137,6 +140,26 @@ implementation exports the mapping as `RENAMED_PLAN_LABELS` and
 `canonicalPlanName`. A bare "Max" written before the rename named no
 multiplier and cannot be resolved after the fact. Since a renamed label is not
 a change in what the field means, `schemaVersion` stays 1.
+
+`reported` (optional) lists the bucket keys whose API field was present in the
+response, whatever its value. A bucket value of `null` cannot tell "the API sent
+`null`" from "the API did not send the field"; this can. On 2026-11-04 an Ultra
+account's response carried `"five_hour": null`. Absent means unknown: a failed
+fetch, or a reading written before the field existed - never "nothing was
+reported".
+
+`cloudCredit` (optional) is the cloud-sessions bonus credit, in dollars, from the
+API field `iguana_necktie`: `limitDollars`, `usedDollars`, `remainingDollars`
+(`null` when not stated) and `resetsAt` (when the promotion expires, ISO 8601
+UTC, or `null`). `null` when the API sent the field as `null`; absent when it
+did not send it, or when its value could not be read. The codename's meaning is
+inferred like the others: on 2026-11-04 it read `limit_dollars` 250, the Max
+amount, with `resets_at` 2026-11-05T07:59:00Z, the promotion's stated expiry
+(November 4, 11:59 PM PT, support.claude.com article 17152539).
+
+Both fields are additive and optional (§7), so `schemaVersion` stays 1. An
+implementation that does not know them drops them when it writes a reading of
+its own, which a reader sees as "unknown", never as a wrong value.
 
 `error` is `null` on success, otherwise one of `rate-limited`, `network`,
 `timeout`, `parse`, or `http-<status>`.
