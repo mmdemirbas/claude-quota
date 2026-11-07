@@ -109,16 +109,17 @@ interface Held {
  * The keychain reader, holding each lookup until the keychain changes.
  *
  * A lookup spawns `/usr/bin/security` synchronously, which blocks the calling
- * thread for the whole spawn: 11 to 26 ms for a hit and about 12 ms per miss on
- * an idle machine (2026-11-07), up to the three-second timeout under load. A
+ * thread for the whole spawn: 11 to 27 ms per lookup, hit or miss, on this Mac
+ * (2026-11-07, macOS 15), and up to the three-second timeout under load. A
  * long-lived caller that reads the credential on a timer - the ajans board
  * polls cloud sessions every 30 s - paid that on every tick it re-read.
  *
  * Re-reading an unchanged keychain returns the same bytes, so a lookup is held
  * until `signature()` moves. Every write replaces the keychain file (a new
- * inode) and bumps its directory's mtime; a read changes neither. Measured on a
- * throwaway keychain with add, update and delete. The signature is taken
- * before the spawn, so a write landing during it reads as a change next time.
+ * inode) and bumps its directory's mtime; a read changes neither. Both facts
+ * come from `scripts/keychain-probe.sh`, which writes only to a throwaway
+ * keychain; re-run it after an OS upgrade. The signature is taken before the
+ * spawn, so a write landing during it reads as a change next time.
  *
  * Only the two definite answers are held: the secret, and "no such item". A
  * timeout or a locked keychain is a failure of this attempt, and the next call
