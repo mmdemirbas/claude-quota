@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
@@ -8,6 +9,14 @@ import { configDir } from './paths.js';
 
 const KEYCHAIN_SERVICE = 'Claude Code-credentials';
 const KEYCHAIN_TIMEOUT_MS = 3000;
+/** `security`'s exit status for errSecItemNotFound: an answer, not a failure. */
+const SECURITY_ITEM_NOT_FOUND = 44;
+/**
+ * How long a lookup is held even though nothing in the keychain directory
+ * changed. Only a keychain kept outside `~/Library/Keychains` needs it: the
+ * signature cannot see that file, so a renewal there is noticed this late.
+ */
+export const KEYCHAIN_RECHECK_MS = 5 * 60_000;
 
 export interface Credentials {
   accessToken: string;
@@ -81,44 +90,129 @@ export function parseCredentials(data: CredentialsFile, now: number): Credential
   };
 }
 
-function readFromKeychain(now: number): Credentials | null {
-  if (process.platform !== 'darwin') return null;
+/** What reading the keychain needs from the machine. Exported for testing. */
+export interface KeychainDeps {
+  /** One `security` lookup: the secret, or null when the item does not exist. Throws on any other failure. */
+  find(args: readonly string[]): string | null;
+  /** A value that changes whenever a keychain the lookup may read is written; null when it cannot be read. */
+  signature(): string | null;
+  clock(): number;
+}
 
-  const service = getServiceName();
-  let accountName: string | null = null;
-  try {
-    accountName = os.userInfo().username.trim() || null;
-  } catch { /* ignore */ }
+interface Held {
+  signature: string;
+  at: number;
+  secret: string | null;
+}
 
-  // One service, tried with the account name and then without. Both attempts
-  // address the same keychain item; the account name is an extra qualifier that
-  // some Claude Code versions set and others do not.
-  const attempts: Array<[string, string | undefined]> = [];
-  if (accountName) attempts.push([service, accountName]);
-  attempts.push([service, undefined]);
+/**
+ * The keychain reader, holding each lookup until the keychain changes.
+ *
+ * A lookup spawns `/usr/bin/security` synchronously, which blocks the calling
+ * thread for the whole spawn: 11 to 26 ms for a hit and about 12 ms per miss on
+ * an idle machine (2026-11-07), up to the three-second timeout under load. A
+ * long-lived caller that reads the credential on a timer - the ajans board
+ * polls cloud sessions every 30 s - paid that on every tick it re-read.
+ *
+ * Re-reading an unchanged keychain returns the same bytes, so a lookup is held
+ * until `signature()` moves. Every write replaces the keychain file (a new
+ * inode) and bumps its directory's mtime; a read changes neither. Measured on a
+ * throwaway keychain with add, update and delete. The signature is taken
+ * before the spawn, so a write landing during it reads as a change next time.
+ *
+ * Only the two definite answers are held: the secret, and "no such item". A
+ * timeout or a locked keychain is a failure of this attempt, and the next call
+ * tries again. Expiry is judged on every call from the held secret, so a held
+ * credential turns null at its `expiresAt` exactly as a fresh read would.
+ */
+export function keychainReader(deps: KeychainDeps): (now: number) => Credentials | null {
+  const held = new Map<string, Held>();
 
-  for (const [service, account] of attempts) {
+  /** The secret, null for no such item, undefined when the lookup failed. */
+  function lookup(args: readonly string[]): string | null | undefined {
+    const key = args.join('\0');
+    const signature = deps.signature();
+    const at = deps.clock();
+    const last = held.get(key);
+    if (last && signature !== null && last.signature === signature && at - last.at < KEYCHAIN_RECHECK_MS) {
+      return last.secret;
+    }
     try {
-      const args = account
-        ? ['find-generic-password', '-s', service, '-a', account, '-w']
-        : ['find-generic-password', '-s', service, '-w'];
-
-      const raw = execFileSync('/usr/bin/security', args, {
-        encoding: 'utf8',
-        stdio: ['pipe', 'pipe', 'pipe'],
-        timeout: KEYCHAIN_TIMEOUT_MS,
-      }).trim();
-
-      if (!raw) continue;
-      const data: CredentialsFile = JSON.parse(raw);
-      const creds = parseCredentials(data, now);
-      if (creds) return creds;
+      const secret = deps.find(args);
+      if (signature === null) held.delete(key);
+      else held.set(key, { signature, at, secret });
+      return secret;
     } catch {
-      // Item not found or other error — try next
+      held.delete(key);
+      return undefined;
     }
   }
 
-  return null;
+  return (now) => {
+    const service = getServiceName();
+    let accountName: string | null = null;
+    try {
+      accountName = os.userInfo().username.trim() || null;
+    } catch { /* ignore */ }
+
+    // One service, tried with the account name and then without. Both attempts
+    // address the same keychain item; the account name is an extra qualifier that
+    // some Claude Code versions set and others do not.
+    const attempts: string[][] = [];
+    if (accountName) attempts.push(['find-generic-password', '-s', service, '-a', accountName, '-w']);
+    attempts.push(['find-generic-password', '-s', service, '-w']);
+
+    for (const args of attempts) {
+      const raw = lookup(args)?.trim();
+      if (!raw) continue;
+      try {
+        const creds = parseCredentials(JSON.parse(raw) as CredentialsFile, now);
+        if (creds) return creds;
+      } catch {
+        // Not JSON — try the next attempt
+      }
+    }
+    return null;
+  };
+}
+
+function findWithSecurity(args: readonly string[]): string | null {
+  try {
+    return execFileSync('/usr/bin/security', args, {
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+      timeout: KEYCHAIN_TIMEOUT_MS,
+    });
+  } catch (error) {
+    if ((error as { status?: unknown }).status === SECURITY_ITEM_NOT_FOUND) return null;
+    throw error;
+  }
+}
+
+/** The user's keychain directory and the default keychain in it; null when they cannot be read. */
+function keychainSignature(): string | null {
+  const dir = path.join(os.homedir(), 'Library', 'Keychains');
+  try {
+    return [dir, path.join(dir, 'login.keychain-db')]
+      .map((p) => {
+        const st = fs.statSync(p, { throwIfNoEntry: false });
+        return st ? `${st.ino}:${st.size}:${st.mtimeMs}` : '-';
+      })
+      .join('|');
+  } catch {
+    return null;
+  }
+}
+
+const readFromKeychainHeld = keychainReader({
+  find: findWithSecurity,
+  signature: keychainSignature,
+  clock: Date.now,
+});
+
+function readFromKeychain(now: number): Credentials | null {
+  if (process.platform !== 'darwin') return null;
+  return readFromKeychainHeld(now);
 }
 
 /** Exported for testing. Reads `.credentials.json` under the Claude config dir. */

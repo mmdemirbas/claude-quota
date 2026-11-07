@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { canonicalPlanName, getPlanName, MAX_TIER_UNKNOWN, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName } from '../src/credentials.js';
+import { canonicalPlanName, getPlanName, MAX_TIER_UNKNOWN, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName, keychainReader, KEYCHAIN_RECHECK_MS, type KeychainDeps } from '../src/credentials.js';
 
 const NOW = 1_700_000_000_000; // fixed reference timestamp (ms)
 
@@ -248,5 +248,95 @@ describe('canonicalPlanName', () => {
     assert.equal(canonicalPlanName('Ultra'), 'Ultra');
     assert.equal(canonicalPlanName('Pro'), 'Pro');
     assert.equal(canonicalPlanName(' Max 20x '), 'Ultra');
+  });
+});
+
+/**
+ * The board reads the credential on a 30-second timer, and each read used to
+ * spawn `security` synchronously on its main thread. The reader now holds a
+ * lookup until the keychain changes; these pin down what "changes" means.
+ */
+describe('keychainReader holds a lookup until the keychain changes', () => {
+  const secret = (accessToken: string, expiresAt = NOW + 3_600_000) =>
+    JSON.stringify({ claudeAiOauth: { accessToken, subscriptionType: 'max', expiresAt } });
+
+  /** A keychain with one item per lookup shape: `withAccount` answers `-a`, `bare` the other. */
+  function fakeKeychain(items: { withAccount?: string | null | Error; bare?: string | null | Error }) {
+    const state = { signature: 'v1' as string | null, clock: NOW, calls: 0, items };
+    const deps: KeychainDeps = {
+      find(args) {
+        state.calls++;
+        const answer = args.includes('-a') ? state.items.withAccount : state.items.bare;
+        if (answer instanceof Error) throw answer;
+        return answer ?? null;
+      },
+      signature: () => state.signature,
+      clock: () => state.clock,
+    };
+    return { state, read: keychainReader(deps) };
+  }
+
+  test('a second read of an unchanged keychain spawns nothing', () => {
+    const { state, read } = fakeKeychain({ withAccount: secret('a') });
+    assert.equal(read(NOW)?.accessToken, 'a');
+    assert.equal(read(NOW)?.accessToken, 'a');
+    assert.equal(state.calls, 1);
+  });
+
+  test('a write to the keychain is read on the next call', () => {
+    const { state, read } = fakeKeychain({ withAccount: secret('a') });
+    read(NOW);
+    state.items.withAccount = secret('renewed');
+    state.signature = 'v2';
+    assert.equal(read(NOW)?.accessToken, 'renewed');
+    assert.equal(state.calls, 2);
+  });
+
+  test('a missing item is an answer: held, and both attempts made once', () => {
+    const { state, read } = fakeKeychain({ withAccount: null, bare: null });
+    assert.equal(read(NOW), null);
+    assert.equal(read(NOW), null);
+    assert.equal(state.calls, 2, 'one per attempt, then nothing');
+    state.items.withAccount = secret('signed-in');
+    state.signature = 'v2';
+    assert.equal(read(NOW)?.accessToken, 'signed-in');
+  });
+
+  test('a failed lookup is not held: the next call tries again', () => {
+    const { state, read } = fakeKeychain({ withAccount: new Error('timed out'), bare: null });
+    assert.equal(read(NOW), null);
+    state.items.withAccount = secret('a');
+    assert.equal(read(NOW)?.accessToken, 'a', 'same signature, yet asked again');
+  });
+
+  test('a held credential expires at its expiresAt, as a fresh read would', () => {
+    const { state, read } = fakeKeychain({ withAccount: secret('a', NOW + 1000), bare: null });
+    assert.equal(read(NOW)?.accessToken, 'a');
+    assert.equal(read(NOW + 1000), null);
+    assert.equal(state.calls, 2, 'expiry is judged from the held secret, the bare attempt read once');
+  });
+
+  test('the account-less attempt answers when the account-qualified one has nothing', () => {
+    const { read } = fakeKeychain({ withAccount: null, bare: secret('bare') });
+    assert.equal(read(NOW)?.accessToken, 'bare');
+  });
+
+  test('an unchanged signature is trusted only for KEYCHAIN_RECHECK_MS', () => {
+    const { state, read } = fakeKeychain({ withAccount: secret('a') });
+    read(NOW);
+    state.clock = NOW + KEYCHAIN_RECHECK_MS - 1;
+    read(NOW);
+    assert.equal(state.calls, 1);
+    state.items.withAccount = secret('elsewhere');
+    state.clock = NOW + KEYCHAIN_RECHECK_MS;
+    assert.equal(read(NOW)?.accessToken, 'elsewhere', 'a keychain the signature cannot see is still re-read');
+  });
+
+  test('a signature that cannot be read holds nothing', () => {
+    const { state, read } = fakeKeychain({ withAccount: secret('a') });
+    state.signature = null;
+    read(NOW);
+    read(NOW);
+    assert.equal(state.calls, 2);
   });
 });
