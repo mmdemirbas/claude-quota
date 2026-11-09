@@ -101,7 +101,12 @@ older implementation must not silently delete fields a newer one added.
   "error": null,
   "reported": ["fiveHour", "sevenDay", "sevenDaySonnet", "sevenDayOpus"],
   "cloudCredit": { "limitDollars": 250, "usedDollars": 250.1, "remainingDollars": 0,
-                   "resetsAt": "2026-11-05T07:59:00.000Z" }
+                   "resetsAt": "2026-11-05T07:59:00.000Z" },
+  "resets": { "eligible": false, "ineligibleReason": "surface", "atLimit": false,
+              "grants": [], "weeklyResetsAt": null, "cooldownUntil": null },
+  "scoped": [ { "label": "Fable", "modelId": null, "surface": null, "percent": 4,
+                "resetsAt": "2026-11-15T15:00:00.192Z", "active": false,
+                "usedPercentOfWeekly": 2, "allowancePercentOfWeekly": 50 } ]
 }
 ```
 
@@ -157,7 +162,35 @@ inferred like the others: on 2026-11-04 it read `limit_dollars` 250, the Max
 amount, with `resets_at` 2026-11-05T07:59:00Z, the promotion's stated expiry
 (November 4, 11:59 PM PT, support.claude.com article 17152539).
 
-Both fields are additive and optional (§7), so `schemaVersion` stays 1. An
+`resets` (optional) is the limit-reset status, from the API field `cedar_ember`
+(§6 says how to ask for it): `eligible`, `ineligibleReason` (`null` when
+eligible), `atLimit`, `grants`, `weeklyResetsAt` and `cooldownUntil` (ISO 8601
+UTC or `null`). Each grant is one reset the account holds: `id`, `label`,
+`clears` (the limit ids it gives back, in the API's own names - `five_hour`,
+`seven_day`, `seven_day_overage_included`; unknown ids are kept as strings),
+`total` and `left` (counts), `startsAt` and `endsAt` (when an unused reset
+expires), `type` (`session`, `weekly`, `full` or `null`), `givesBackWeekly`
+(a model-scoped reset returns the weekly points that model spent), `usableNow`,
+`paused`, and `percentUsed` (per limit id, the points it would give back now).
+`null` when the API sent the field as `null`, which the plain path does; absent
+when it did not send it or the value could not be read. **The status is per
+surface.** On 2026-11-09 a Claude Code token read `eligible: false,
+ineligibleReason: "surface"` and no grants while the same account held three on
+claude.ai; the help centre's "What is a limit reset?" (article 17007452) says
+the feature is not in Claude Code yet. A reader shows what it was told, and
+never infers "none held" from an ineligible surface. **No participant spends a
+reset.** The API's claim is a separate POST; this protocol reads.
+
+`scoped` (optional) lists the limits scoped to a model family or a surface, from
+the API's `limits` rows of kind `weekly_scoped` joined to `weekly_scoped_shares`
+by index: `label` (the API's display name, "Fable", or the surface id),
+`modelId`, `surface`, `percent` (of the scope's own allowance, integer 0-100),
+`resetsAt`, `active`, `usedPercentOfWeekly` and `allowancePercentOfWeekly`
+(points of the weekly 100 the scope has spent and may spend). Absent when the
+response carried no `limits`. The `weekly_all` row is the `sevenDay` bucket
+again and is not repeated.
+
+These fields are additive and optional (§7), so `schemaVersion` stays 1. An
 implementation that does not know them drops them when it writes a reading of
 its own, which a reader sees as "unknown", never as a wrong value.
 
@@ -358,12 +391,19 @@ its escalation state.
 
 ## 6. Fetching
 
-`GET https://api.anthropic.com/api/oauth/usage`
+`GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1`
 
 ```
 Authorization: Bearer <accessToken>
 anthropic-beta: oauth-2025-04-20
 ```
+
+The query asks for the limit-reset status (§2.1 `resets`); without it the field
+is `null`. It is the query Claude Code 2.1.318 sends for the same block, and it
+adds a field, not a side effect. Claude Code pairs it with `skip_spend=1`; a
+participant MUST NOT, because that drops `extra_usage` from the answer (probed
+2026-11-09). A participant that sends the plain path still conforms; its
+readings carry `resets: null`.
 
 The token is Claude Code's own OAuth credential, from exactly one of:
 

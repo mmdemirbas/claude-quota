@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { getUsage, readReadings, type FetchApiFn } from '../src/index.js';
 import { usageCachePath, usageDir, readingsPath, legacyCachePath } from '../src/paths.js';
 import type { CacheEntry, UsageApiResponse } from '../src/types.js';
@@ -448,6 +449,134 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.equal(garbled.data?.cloudCredit, undefined);
   });
 
+  // ── Limit resets and scoped limits ────────────────────────────────────────
+
+  /** A captured response under `test/fixtures/`, found from the compiled test's directory. */
+  function fixture(name: string): UsageApiResponse {
+    let dir = path.dirname(fileURLToPath(import.meta.url));
+    for (let i = 0; i < 4; i++) {
+      const candidate = path.join(dir, 'test', 'fixtures', name);
+      if (fs.existsSync(candidate)) return JSON.parse(fs.readFileSync(candidate, 'utf8')) as UsageApiResponse;
+      dir = path.dirname(dir);
+    }
+    throw new Error(`fixture ${name} not found above this test`);
+  }
+
+  test('records the limit-reset status and the scoped limits the response carries', async () => {
+    // `GET /api/oauth/usage?cedar_ember=1`, answered 2026-11-09 to a Claude Code
+    // token: the program does not answer on this surface, so no grants; the
+    // Fable limit is at 4 of its own 100, having spent 2 of the weekly 100 and
+    // allowed 50.
+    const result = await getUsage({ fetcher: makeFetcher({ data: fixture('usage-cedar-ember-2026-11-09.json') }) });
+    const resets = {
+      eligible: false,
+      ineligibleReason: 'surface',
+      atLimit: false,
+      grants: [],
+      weeklyResetsAt: null,
+      cooldownUntil: null,
+    };
+    const scoped = [{
+      label: 'Fable',
+      modelId: null,
+      surface: null,
+      percent: 4,
+      resetsAt: '2026-11-15T15:00:00.192Z',
+      active: false,
+      usedPercentOfWeekly: 2,
+      allowancePercentOfWeekly: 50,
+    }];
+    assert.deepEqual(result.data?.resets, resets);
+    assert.deepEqual(result.data?.scoped, scoped);
+    // The rest of the answer still reads as before the query was added.
+    assert.equal(result.data?.sevenDay, 42);
+    assert.equal(result.data?.fiveHour, null);
+    assert.deepEqual(result.data?.extraUsage, { enabled: false });
+    assert.ok(result.data?.reported?.includes('fiveHour'));
+    // On disk, and back through the on-disk shape.
+    assert.deepEqual(readEntryFile().reading?.resets, resets);
+    assert.deepEqual(readEntryFile().reading?.scoped, scoped);
+    const again = await getUsage({ fetcher: makeFetcher({ data: goodResponse }) });
+    assert.equal(again.source, 'cache');
+    assert.deepEqual(again.data?.resets, resets);
+    assert.deepEqual(again.data?.scoped, scoped);
+  });
+
+  test('keeps a grant with its scope, count and expiry, and drops a malformed one', async () => {
+    // Not a captured response: no grant has been seen through this surface yet.
+    // The shape is the one Claude Code 2.1.318 validates its own answer against.
+    const result = await getUsage({
+      fetcher: makeFetcher({
+        data: {
+          ...goodResponse,
+          cedar_ember: {
+            eligible: true,
+            at_limit: false,
+            exhausted: [],
+            grants: [
+              {
+                id: 'grant_fable', label: 'Fable reset', resets_total: 3, resets_left: 3,
+                starts_at: '2026-11-01T00:00:00+00:00', ends_at: '2026-12-01T00:00:00+00:00',
+                clears: ['seven_day_overage_included'], paused: false, usable_now: true,
+                use_requires_limit: false, percent_used: { seven_day: 2, seven_day_overage_included: 4 },
+                blocking: [], type: 'weekly', gives_back_weekly: true,
+              },
+              {
+                id: 'grant_full', label: '', resets_total: 1, resets_left: 0,
+                clears: ['five_hour', 'seven_day'], paused: false, usable_now: false,
+                use_requires_limit: true, percent_used: {}, blocking: [], type: 'full',
+                gives_back_weekly: false,
+              },
+              { label: 'no id, no count' },
+            ],
+            next_grant_id: 'grant_fable',
+            weekly_resets_at: '2026-11-15T15:00:00+00:00',
+            cooldown_until: null,
+          },
+        },
+      }),
+    });
+    assert.deepEqual(result.data?.resets, {
+      eligible: true,
+      ineligibleReason: null,
+      atLimit: false,
+      grants: [
+        {
+          id: 'grant_fable', label: 'Fable reset', clears: ['seven_day_overage_included'],
+          total: 3, left: 3, startsAt: '2026-11-01T00:00:00.000Z', endsAt: '2026-12-01T00:00:00.000Z',
+          type: 'weekly', givesBackWeekly: true, usableNow: true, paused: false,
+          percentUsed: { seven_day: 2, seven_day_overage_included: 4 },
+        },
+        {
+          id: 'grant_full', label: '', clears: ['five_hour', 'seven_day'],
+          total: 1, left: 0, startsAt: null, endsAt: null,
+          type: 'full', givesBackWeekly: false, usableNow: false, paused: false,
+          percentUsed: {},
+        },
+      ],
+      weeklyResetsAt: '2026-11-15T15:00:00.000Z',
+      cooldownUntil: null,
+    });
+    assert.deepEqual(readEntryFile().reading?.resets, result.data?.resets);
+  });
+
+  test('keeps a null reset status apart from an absent or unreadable one', async () => {
+    const nulled = await getUsage({ fetcher: makeFetcher({ data: { ...goodResponse, cedar_ember: null } }) });
+    assert.equal(nulled.data?.resets, null);
+    assert.equal(readEntryFile().reading?.resets, null);
+    const absent = await getUsage({ forceRefresh: true, fetcher: makeFetcher({ data: goodResponse }) });
+    assert.equal(absent.data?.resets, undefined);
+    assert.equal(absent.data?.scoped, undefined);
+    assert.equal('resets' in (readEntryFile().reading ?? {}), false);
+    assert.equal('scoped' in (readEntryFile().reading ?? {}), false);
+    const garbled = await getUsage({
+      forceRefresh: true,
+      fetcher: makeFetcher({ data: { ...goodResponse, cedar_ember: { grants: [] }, limits: 'none' } }),
+    });
+    assert.equal(garbled.data?.resets, undefined);
+    assert.equal(garbled.data?.scoped, undefined);
+  });
+
   test('a reading written before the fields existed reads as unknown, not as none', async () => {
     fs.mkdirSync(usageDir(), { recursive: true, mode: 0o700 });
     const now = Date.now();
@@ -464,6 +593,8 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.equal(result.source, 'cache');
     assert.equal(result.data?.reported, undefined);
     assert.equal(result.data?.cloudCredit, undefined);
+    assert.equal(result.data?.resets, undefined);
+    assert.equal(result.data?.scoped, undefined);
   });
 
   test('an injected usage transport asks for no profile unless one is injected too', async () => {

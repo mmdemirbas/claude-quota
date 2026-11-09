@@ -1,7 +1,16 @@
 import type { UsageData, UsageResult } from './types.js';
 import { BUCKET_API_FIELDS } from './types.js';
 import { readCredentials, getPlanName } from './credentials.js';
-import { clamp, parseCloudCredit, parseDate, parseExtraUsage, jitteredBackoff, reportedBuckets } from './parse.js';
+import {
+  clamp,
+  parseCloudCredit,
+  parseDate,
+  parseExtraUsage,
+  parseResets,
+  parseScopedLimits,
+  jitteredBackoff,
+  reportedBuckets,
+} from './parse.js';
 import {
   backoffUntil,
   bumpTimestamp,
@@ -268,6 +277,12 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
       cloudCredit: Object.prototype.hasOwnProperty.call(result.data, 'iguana_necktie')
         ? parseCloudCredit(result.data.iguana_necktie)
         : undefined,
+      // Read-only, like everything here: the status says what the account holds;
+      // spending one is a step a person takes on claude.ai.
+      resets: Object.prototype.hasOwnProperty.call(result.data, 'cedar_ember')
+        ? parseResets(result.data.cedar_ember)
+        : undefined,
+      scoped: parseScopedLimits(result.data.limits, result.data.weekly_scoped_shares),
     };
 
     const reading = toReading(usage, now, priorBuckets());

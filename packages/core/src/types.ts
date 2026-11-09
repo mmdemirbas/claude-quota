@@ -44,6 +44,29 @@ export interface UsageApiResponse {
     used_credits?: number;
     utilization?: number | null;
   };
+  /**
+   * The limit-reset program, under a codename. The plain path answers `null`;
+   * `?cedar_ember=1` - the query Claude Code 2.1.318 sends for it - answers a
+   * status block: `eligible`, `ineligible_reason`, `at_limit`, `exhausted`,
+   * `grants[]`, `next_grant_id`, `weekly_resets_at`, `cooldown_until`. Read
+   * 2026-11-09 with a Claude Code token: `eligible: false, ineligible_reason:
+   * "surface"`, no grants - the help centre's "What is a limit reset?"
+   * (article 17007452) says the feature is not in Claude Code yet. The grant
+   * shape is the CLI's own parser's; see `parseResets`.
+   */
+  cedar_ember?: unknown;
+  /**
+   * Every limit as a row: `kind` (`weekly_all`, `weekly_scoped`), `percent`,
+   * `resets_at`, `is_active`, and for a scoped row `scope.model.display_name`
+   * ("Fable") or `scope.surface`. Read 2026-11-09.
+   */
+  limits?: unknown;
+  /**
+   * For each `weekly_scoped` row, by `limit_index`: `used_percent_of_weekly`
+   * and `allowance_percent_of_weekly`. Read 2026-11-09: Fable had spent 2 of
+   * the weekly 100 and may spend 50.
+   */
+  weekly_scoped_shares?: unknown;
 }
 
 export type ApiError = 'rate-limited' | 'network' | 'timeout' | 'parse' | `http-${number}`;
@@ -127,6 +150,68 @@ export interface CloudCreditData {
   resetsAt: string | null;
 }
 
+/**
+ * One limit reset the account holds, as `cedar_ember.grants[]` reports it.
+ *
+ * A reset is spent on claude.ai (Settings > Usage), never through this
+ * package: it only reads. `clears` is the reset's scope in the API's own limit
+ * ids (`five_hour`, `seven_day`, `seven_day_overage_included` - the Fable
+ * limit in Claude Code's label table); unknown ids are kept as strings.
+ */
+export interface ResetGrant {
+  id: string;
+  /** The API's label for the grant; empty when it gave none. */
+  label: string;
+  clears: string[];
+  /** Resets the grant was issued with, and how many are left. */
+  total: number;
+  left: number;
+  /** ISO 8601 instants, or null when not stated. `endsAt` is when an unused reset expires. */
+  startsAt: string | null;
+  endsAt: string | null;
+  /** `session`, `weekly` or `full` when the API says so; null otherwise. */
+  type: string | null;
+  /** A model-scoped reset: it gives back the weekly points that model spent. */
+  givesBackWeekly: boolean;
+  usableNow: boolean;
+  paused: boolean;
+  /** Per limit id, the points the reset would give back now, 0-100, when stated. */
+  percentUsed: Record<string, number>;
+}
+
+/** The limit-reset status, as seen from the credential's surface. */
+export interface ResetsData {
+  /**
+   * False when the program does not answer on this surface, and
+   * `ineligibleReason` says why: "surface" for a Claude Code token (2026-11-09).
+   * The grants then stay hidden, whatever the account holds on claude.ai.
+   */
+  eligible: boolean;
+  ineligibleReason: string | null;
+  atLimit: boolean;
+  grants: ResetGrant[];
+  /** ISO 8601 instants, or null. */
+  weeklyResetsAt: string | null;
+  cooldownUntil: string | null;
+}
+
+/** A limit scoped to a model family or a surface, with its share of the weekly allowance. */
+export interface ScopedLimit {
+  /** The API's display name for the scope ("Fable"), or its surface id. */
+  label: string;
+  modelId: string | null;
+  surface: string | null;
+  /** Integer 0-100 of the scope's own allowance. */
+  percent: number | null;
+  /** ISO 8601 instant, or null. */
+  resetsAt: string | null;
+  /** Whether the API counts this limit as in force right now. */
+  active: boolean;
+  /** Points of the weekly 100 this scope has spent, and how many it may spend. */
+  usedPercentOfWeekly: number | null;
+  allowancePercentOfWeekly: number | null;
+}
+
 /** A single measurement, as stored in `usage.json` and `readings.jsonl`. */
 export interface Reading {
   /** Unix ms at which the API answered. */
@@ -151,6 +236,14 @@ export interface Reading {
    * absent when it did not send it, or the reading predates the field.
    */
   cloudCredit?: CloudCreditData | null;
+  /**
+   * The limit-reset status. null when the API sent its field as null (the
+   * plain path does); absent when the response had no such field, it could not
+   * be read, or the reading predates it.
+   */
+  resets?: ResetsData | null;
+  /** The scoped limits, in the API's order. Absent when the response carried no `limits`. */
+  scoped?: ScopedLimit[];
 }
 
 /** The whole of `usage.json`. */
@@ -207,6 +300,10 @@ export interface UsageData {
   reported?: string[];
   /** See `Reading.cloudCredit`. */
   cloudCredit?: CloudCreditData | null;
+  /** See `Reading.resets`. */
+  resets?: ResetsData | null;
+  /** See `Reading.scoped`. */
+  scoped?: ScopedLimit[];
 }
 
 /** Profile API response from `/api/oauth/profile`. */

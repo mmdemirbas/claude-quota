@@ -20,7 +20,7 @@ import {
   CACHE_RATE_LIMITED_MAX_MS,
   RETRY_AFTER_MAX_MS,
 } from './constants.js';
-import { parseDate } from './parse.js';
+import { parseDate, resetsOf, scopedOf } from './parse.js';
 
 /** Create the shared directory, 0700. Idempotent; failures are the caller's problem to notice. */
 export function ensureUsageDir(): void {
@@ -131,6 +131,10 @@ export function toUsageData(reading: Reading): UsageData {
   if (reported !== undefined) data.reported = reported;
   const cloudCredit = cloudCreditOf(reading.cloudCredit);
   if (cloudCredit !== undefined) data.cloudCredit = cloudCredit;
+  const resets = resetsOf(reading.resets);
+  if (resets !== undefined) data.resets = resets;
+  const scoped = scopedOf(reading.scoped);
+  if (scoped !== undefined) data.scoped = scoped;
 
   for (const key of BUCKET_KEYS) {
     const flat = FLAT_BY_BUCKET[key];
@@ -187,6 +191,10 @@ export function toReading(
   if (reported !== undefined) reading.reported = reported;
   const cloudCredit = cloudCreditOf(data.cloudCredit);
   if (cloudCredit !== undefined) reading.cloudCredit = cloudCredit;
+  const resets = resetsOf(data.resets);
+  if (resets !== undefined) reading.resets = resets;
+  const scoped = scopedOf(data.scoped);
+  if (scoped !== undefined) reading.scoped = scoped;
   return reading;
 }
 
@@ -210,12 +218,18 @@ function coerceReading(v: unknown): Reading | null {
   };
 }
 
-function optionalFieldsOf(o: Record<string, unknown>): Pick<Reading, 'reported' | 'cloudCredit'> {
-  const out: Pick<Reading, 'reported' | 'cloudCredit'> = {};
+type OptionalFields = Pick<Reading, 'reported' | 'cloudCredit' | 'resets' | 'scoped'>;
+
+function optionalFieldsOf(o: Record<string, unknown>): OptionalFields {
+  const out: OptionalFields = {};
   const reported = reportedOf(o.reported);
   if (reported !== undefined) out.reported = reported;
   const cloudCredit = cloudCreditOf(o.cloudCredit);
   if (cloudCredit !== undefined) out.cloudCredit = cloudCredit;
+  const resets = resetsOf(o.resets);
+  if (resets !== undefined) out.resets = resets;
+  const scoped = scopedOf(o.scoped);
+  if (scoped !== undefined) out.scoped = scoped;
   return out;
 }
 

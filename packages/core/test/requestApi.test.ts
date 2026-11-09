@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import type { ClientRequest, IncomingMessage, RequestOptions } from 'node:http';
-import { requestApi } from '../src/index.js';
+import { fetchApi, requestApi, USAGE_PATH } from '../src/index.js';
 
 /**
  * Fake https.request that returns a request emitter the test can drive.
@@ -99,5 +99,37 @@ describe('requestApi absolute deadline', () => {
     if (outcome.kind === 'ok') {
       assert.equal(outcome.body, '{"hello":1}');
     }
+  });
+});
+
+describe('fetchApi asks for the usage page the protocol names', () => {
+  // §6: the query that makes the answer carry the limit-reset status, and
+  // never `skip_spend`, which would drop `extra_usage`. A GET, and the only
+  // request this package makes for usage.
+  test('GETs /api/oauth/usage with cedar_ember=1 and without skip_spend', async () => {
+    let seen: RequestOptions | undefined;
+    const httpsRequest = ((options: RequestOptions, cb?: (res: IncomingMessage) => void): ClientRequest => {
+      seen = options;
+      const req = new EventEmitter() as unknown as ClientRequest;
+      (req as unknown as { end: () => void }).end = () => {
+        const res = Object.assign(new Readable({ read() { /* noop */ } }), {
+          statusCode: 200,
+          headers: {},
+        }) as unknown as IncomingMessage;
+        setImmediate(() => {
+          cb?.(res);
+          (res as unknown as Readable).push(Buffer.from('{"cedar_ember":null}'));
+          (res as unknown as Readable).push(null);
+        });
+      };
+      (req as unknown as { destroy: () => void }).destroy = () => { /* noop */ };
+      return req;
+    }) as typeof import('node:http').request;
+
+    const result = await fetchApi('tok', { timeoutMs: 5000, httpsRequest });
+    assert.equal(seen?.method, 'GET');
+    assert.equal(seen?.path, USAGE_PATH);
+    assert.equal(USAGE_PATH, '/api/oauth/usage?cedar_ember=1');
+    assert.deepEqual(result.data, { cedar_ember: null });
   });
 });

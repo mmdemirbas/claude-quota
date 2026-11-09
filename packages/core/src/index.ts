@@ -106,14 +106,18 @@ export {
   clamp,
   parseDate,
   parseExtraUsage,
+  parseResets,
+  parseScopedLimits,
   parseRetryAfter,
   jitteredBackoff,
   rehydrateDate,
   hydrateDates,
+  resetsOf,
+  scopedOf,
 } from './parse.js';
 
 // The HTTP layer, exported for tests that inject a transport.
-export { requestApi, fetchApi, fetchJson, type RequestApiOpts, type RequestOutcome } from './api.js';
+export { requestApi, fetchApi, fetchJson, USAGE_PATH, type RequestApiOpts, type RequestOutcome } from './api.js';
 
 // Shared thresholds. A participant that uses different ones breaks the
 // protocol for everybody — see §5.
@@ -129,6 +133,9 @@ export type {
   ExtraUsageData,
   ProfileApiResponse,
   Reading,
+  ResetGrant,
+  ResetsData,
+  ScopedLimit,
   UsageApiResponse,
   UsageData,
   UsageResult,

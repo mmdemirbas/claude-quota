@@ -146,8 +146,21 @@ export function requestApi(
   });
 }
 
-export async function fetchApi(accessToken: string): Promise<{ data: UsageApiResponse | null; error?: ApiError; retryAfterSec?: number }> {
-  const outcome = await requestApi('/api/oauth/usage', accessToken);
+/**
+ * The usage path, with the query that makes the answer carry the limit-reset
+ * status (`cedar_ember`): the plain path answers `null` for it, and this is the
+ * query Claude Code 2.1.318 sends for the same block. It adds a field, not a
+ * side effect - spending a reset is a separate POST that nothing in this
+ * package makes. Without `skip_spend=1`, which the CLI pairs with it, because
+ * that drops `extra_usage` from the answer (probed 2026-11-09).
+ */
+export const USAGE_PATH = '/api/oauth/usage?cedar_ember=1';
+
+export async function fetchApi(
+  accessToken: string,
+  opts?: RequestApiOpts,
+): Promise<{ data: UsageApiResponse | null; error?: ApiError; retryAfterSec?: number }> {
+  const outcome = await requestApi(USAGE_PATH, accessToken, opts);
   switch (outcome.kind) {
     case 'ok': {
       try { return { data: JSON.parse(outcome.body) as UsageApiResponse }; }
