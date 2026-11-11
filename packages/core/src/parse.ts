@@ -205,6 +205,9 @@ function grantOf(v: unknown): ResetGrant | null {
     usableNow: o.usableNow === true,
     paused: o.paused === true,
     percentUsed,
+    unavailableReason: stringOf(o.unavailableReason),
+    useRequiresLimit: o.useRequiresLimit === true,
+    blocking: stringsOf(o.blocking),
   };
 }
 
@@ -262,8 +265,11 @@ export function scopedOf(v: unknown): ScopedLimit[] | undefined {
  *
  * The field names are the ones Claude Code 2.1.318 reads (`resets_total`,
  * `resets_left`, `starts_at`, `ends_at`, `clears`, `paused`, `usable_now`,
- * `percent_used`, `type`, `gives_back_weekly`); the block's own are `eligible`,
+ * `percent_used`, `type`, `gives_back_weekly`, `unavailable_reason`,
+ * `use_requires_limit`, `blocking`); the block's own are `eligible`,
  * `ineligible_reason`, `at_limit`, `grants`, `weekly_resets_at`, `cooldown_until`.
+ * The claude.ai web session answers with the same names (read 2026-11-11), so
+ * this one parser serves both sources.
  */
 export function parseResets(raw: unknown): ResetsData | null | undefined {
   if (raw === null) return null;
@@ -287,6 +293,9 @@ export function parseResets(raw: unknown): ResetsData | null | undefined {
               usableNow: grant.usable_now,
               paused: grant.paused,
               percentUsed: grant.percent_used,
+              unavailableReason: grant.unavailable_reason,
+              useRequiresLimit: grant.use_requires_limit,
+              blocking: grant.blocking,
             };
       })
     : o.grants;

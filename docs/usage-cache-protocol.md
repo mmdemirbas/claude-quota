@@ -66,6 +66,10 @@ a `usage.json` and drive another user's tooling.
   "backoff": {
     "rateLimitedCount": 0,
     "retryAfterUntil": null     // unix ms, or null
+  },
+  "webResets": {                // optional; §2.2
+    "fetchedAt": 1794405600000, // unix ms; when the claude.ai web session answered
+    "resets": { /* same shape as Reading.resets */ }
   }
 }
 ```
@@ -171,7 +175,14 @@ UTC or `null`). Each grant is one reset the account holds: `id`, `label`,
 `total` and `left` (counts), `startsAt` and `endsAt` (when an unused reset
 expires), `type` (`session`, `weekly`, `full` or `null`), `givesBackWeekly`
 (a model-scoped reset returns the weekly points that model spent), `usableNow`,
-`paused`, and `percentUsed` (per limit id, the points it would give back now).
+`paused`, `percentUsed` (per limit id, that limit's current utilization, which
+is what spending the reset would give back now; on 2026-11-11 it matched
+`seven_day.utilization` and the Fable row's `percent` exactly),
+`unavailableReason` (the API's own word for why it cannot be used now,
+`"unavailable"` for a spent one, or `null`), `useRequiresLimit` (usable only
+once a limit it clears is reached) and `blocking` (ids of what stands in the
+way). The last three were added after the first; a block written before them
+lacks them, which a reader takes as `null`, `false` and `[]`.
 `null` when the API sent the field as `null`, which the plain path does; absent
 when it did not send it or the value could not be read. **The status is per
 surface.** On 2026-11-09 a Claude Code token read `eligible: false,
@@ -179,7 +190,9 @@ ineligibleReason: "surface"` and no grants while the same account held three on
 claude.ai; the help centre's "What is a limit reset?" (article 17007452) says
 the feature is not in Claude Code yet. A reader shows what it was told, and
 never infers "none held" from an ineligible surface. **No participant spends a
-reset.** The API's claim is a separate POST; this protocol reads.
+reset.** The API's claim is a separate POST; this protocol reads. The same
+status as the claude.ai web session reads it can sit beside the readings in
+`webResets` (§2.2), and a reader picks between the two by the rule there.
 
 `scoped` (optional) lists the limits scoped to a model family or a surface, from
 the API's `limits` rows of kind `weekly_scoped` joined to `weekly_scoped_shares`
@@ -201,6 +214,68 @@ its own, which a reader sees as "unknown", never as a wrong value.
 usage is off, otherwise `{"enabled": true, "monthlyLimit": <dollars>,
 "usedCredits": <dollars>, "creditGrant": <dollars>|null}`. Dollars, not the
 API's minor units.
+
+### 2.2 `webResets`: the reset status from the web session
+
+The OAuth endpoint (§6) answers the reset question for one client only. On
+2026-11-11 it answered our reader `eligible: false, ineligible_reason:
+"surface"`, no grants, while the account's logged-in claude.ai session read
+`GET https://claude.ai/api/organizations/<org>/usage?cedar_ember=1` and got
+`eligible: true` and four grants, one of them spent. Without the query
+parameter the web endpoint answers `cedar_ember: null`, like the OAuth path.
+Claude Code 2.1.318 asks for the block only from its interactive CLI (read in
+its source, not run), so the grants reach two clients: the web session and the
+interactive CLI. A participant MUST NOT present itself as either to get a
+different answer from the OAuth endpoint.
+
+So the web session's answer has a way into the cache of its own, for a program
+that can reach that session. How it reaches it is outside this protocol, and
+no participant needs to know whether such a program exists.
+
+```jsonc
+"webResets": {
+  "fetchedAt": 1794405600000,   // unix ms; when the web session answered
+  "resets": { "eligible": true, "ineligibleReason": null, "atLimit": false,
+              "grants": [ /* §2.1 */ ], "weeklyResetsAt": "…", "cooldownUntil": null }
+}
+```
+
+`resets` has exactly the shape of `Reading.resets` and is held to the same
+validation: the web endpoint uses the same field names as the OAuth one, so one
+parser serves both. Only the reset block is taken from the web answer; its
+buckets and limits are not, since the OAuth reading already carries them.
+
+**Writing it.** Under the fetch lock (§4), like every write of `usage.json`. A
+writer that finds the lock held waits for it, up to the lock staleness
+threshold plus one poll, and writes nothing if it never comes free. It reads
+the entry, changes `webResets` and nothing else - not `timestamp`, `reading`,
+`lastGood` or `backoff`, so no peer is told a quota number was measured when
+none was - and writes it back. It refuses a block whose `fetchedAt` is not
+later than the stored one's, so a repeated or replayed write ends in the same
+state. It refuses an answer whose `cedar_ember` is missing, `null` or
+unreadable rather than writing "nothing held" over a good block. On a file from
+a newer schema it stands down (§7).
+
+Every other write keeps the key: it is top-level, and unknown top-level keys
+survive any participant's write (§2). A participant that rewrites the entry
+from a reconstruction rather than the parsed file would drop it, which is the
+failure §5's bump rule already warns about.
+
+**Reading it: the precedence rule.** A reader shows the web block unless the
+reading's own `resets` says `eligible: true` and its `fetchedAt` is later than
+the web block's. An OAuth answer that says `surface` is a statement about the
+credential, not about what the account holds, so it never replaces the web
+block however much newer it is, and `null` or an absent `resets` never does
+either. The reading's own status is the one to show only when there is no web
+block, or when the OAuth surface becomes eligible and has answered since.
+
+**Its age stays visible.** The web block does not expire and is served
+whatever the reading's freshness: the status changes a few times a month, and
+a reader that blanked it with the hard TTL would read as "none held". A reader
+MUST show where the status came from and how old it is (the reference
+implementation returns `resetsOrigin: { source: "oauth" | "web", fetchedAt }`
+beside `resets`), so that a block nobody has refreshed reads as old rather than
+as current.
 
 ---
 

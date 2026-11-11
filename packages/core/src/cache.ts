@@ -6,7 +6,10 @@ import type {
   CloudCreditData,
   ExtraUsageData,
   Reading,
+  ResetsData,
+  ResetsOrigin,
   UsageData,
+  WebResets,
 } from './types.js';
 import { BUCKET_KEYS, SCHEMA_VERSION } from './types.js';
 import { readFileSecure, writeFileSecure } from './secure-fs.js';
@@ -198,6 +201,72 @@ export function toReading(
   return reading;
 }
 
+// ── The reset status from the web session (§2.2) ──────────────────────────
+
+/** `webResets` read off disk; undefined when absent or unreadable, never a guess. */
+export function webResetsOf(v: unknown): WebResets | undefined {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.fetchedAt !== 'number' || !Number.isFinite(o.fetchedAt) || o.fetchedAt <= 0) {
+    return undefined;
+  }
+  const resets = resetsOf(o.resets);
+  if (resets === null || resets === undefined) return undefined;
+  return { fetchedAt: o.fetchedAt, resets };
+}
+
+/**
+ * The reset status a reader should show, and where it came from. Protocol §2.2.
+ *
+ * The rule is one sentence: the web block stands unless the reading's own
+ * status is eligible and was read after it. An OAuth answer that says
+ * `surface` - every answer it gives today - is a statement about the
+ * credential, not about what the account holds, so it never replaces what the
+ * web session said, however much newer it is. The web block does not expire
+ * either: its `fetchedAt` goes out with it, and a reader shows the age.
+ *
+ * null when neither source has said anything.
+ */
+export function effectiveResets(
+  own: ResetsData | null | undefined,
+  ownAt: number | undefined,
+  web: WebResets | undefined,
+): { resets: ResetsData | null; origin: ResetsOrigin } | null {
+  const fromOwn =
+    own === undefined || ownAt === undefined
+      ? null
+      : { resets: own, origin: { source: 'oauth' as const, fetchedAt: ownAt } };
+  if (web === undefined) return fromOwn;
+  if (fromOwn !== null && own?.eligible === true && (ownAt as number) > web.fetchedAt) return fromOwn;
+  return { resets: web.resets, origin: { source: 'web', fetchedAt: web.fetchedAt } };
+}
+
+/** `data` with `resets` and `resetsOrigin` as the precedence rule has them. */
+export function withEffectiveResets(data: UsageData, entry: CacheEntry | null): UsageData {
+  const picked = effectiveResets(data.resets, data.fetchedAt, webResetsOf(entry?.webResets));
+  if (picked === null) return data;
+  return { ...data, resets: picked.resets, resetsOrigin: picked.origin };
+}
+
+/**
+ * The reset status alone, with no freshness rule applied to the reading.
+ *
+ * `readCache` serves nothing once the reading is past the hard TTL, which is
+ * right for quota numbers and wrong here: the status changes a few times a
+ * month, the web block keeps its own fetch time, and a display that blanks it
+ * for want of a two-minute-old reading would read as "none held". The newest
+ * successful reading supplies the OAuth side.
+ */
+export function readResets(): { resets: ResetsData | null; origin: ResetsOrigin } | null {
+  const entry = readEntry();
+  if (entry === null) return null;
+  return effectiveResets(
+    entry.lastGood?.resets,
+    entry.lastGood?.fetchedAt,
+    webResetsOf(entry.webResets),
+  );
+}
+
 // ── Reading the entry ──────────────────────────────────────────────────────
 
 function coerceReading(v: unknown): Reading | null {
@@ -338,7 +407,7 @@ export function readCache(
       const display = entry.lastGood
         ? { ...toUsageData(entry.lastGood), apiError: 'rate-limited' as const }
         : toUsageData(entry.reading);
-      return { data: display, isStale: false, source: 'backoff' };
+      return { data: withEffectiveResets(display, entry), isStale: false, source: 'backoff' };
     }
     return null; // backoff expired — fetch regardless of the failure TTL
   }
@@ -398,7 +467,7 @@ export function readCache(
    * them, diluting any rate computed from the history.
    */
   return {
-    data: display,
+    data: withEffectiveResets(display, entry),
     isStale: entry.reading.error === null && age >= CACHE_SOFT_TTL_MS,
     source: 'cache',
   };

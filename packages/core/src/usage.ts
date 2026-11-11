@@ -22,6 +22,7 @@ import {
   toReading,
   toUsageData,
   updateEntry,
+  withEffectiveResets,
 } from './cache.js';
 import { acquireFetchLock } from './lock.js';
 import { fetchApi } from './api.js';
@@ -149,7 +150,7 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
       now < backoffUntil(entry)
     ) {
       const display = entry.lastGood
-        ? { ...toUsageData(entry.lastGood), apiError: 'rate-limited' as const }
+        ? withEffectiveResets({ ...toUsageData(entry.lastGood), apiError: 'rate-limited' as const }, entry)
         : null;
       return { data: display, isStale: false, source: 'backoff' };
     }
@@ -286,7 +287,9 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
     };
 
     const reading = toReading(usage, now, priorBuckets());
-    updateEntry(now, (entry) => {
+    // The web session's reset status is a top-level key, so this write carries
+    // it forward untouched (§2.2); the entry written is what the caller is shown.
+    const written = updateEntry(now, (entry) => {
       entry.timestamp = now;
       entry.reading = reading;
       entry.lastGood = reading;
@@ -294,7 +297,11 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
     });
     appendReading(reading);
 
-    return { data: { ...usage, buckets: reading.buckets }, isStale: false, source: 'fetch' };
+    return {
+      data: withEffectiveResets({ ...usage, buckets: reading.buckets }, written ?? readEntry()),
+      isStale: false,
+      source: 'fetch',
+    };
   } finally {
     lock.release();
   }
@@ -365,7 +372,7 @@ function writeFailure(
   // renderers read as "nothing to show, draw a warning instead" — is false of
   // them. See the note in cache.ts readCache.
   if (lastGood) {
-    return { ...lastGood, apiError: error };
+    return withEffectiveResets({ ...lastGood, apiError: error }, priorEntry);
   }
-  return failure;
+  return withEffectiveResets(failure, priorEntry);
 }

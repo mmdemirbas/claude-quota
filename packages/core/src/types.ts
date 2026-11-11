@@ -177,6 +177,16 @@ export interface ResetGrant {
   paused: boolean;
   /** Per limit id, the points the reset would give back now, 0-100, when stated. */
   percentUsed: Record<string, number>;
+  /**
+   * Why the grant cannot be used now, in the API's own word ("unavailable" for
+   * one already spent, 2026-11-11); null when it gave none. Absent in a block
+   * written before the field was kept.
+   */
+  unavailableReason?: string | null;
+  /** The grant can be used only once a limit it clears is reached. */
+  useRequiresLimit?: boolean;
+  /** What stands in the way, in the API's own ids; empty when nothing does. */
+  blocking?: string[];
 }
 
 /** The limit-reset status, as seen from the credential's surface. */
@@ -193,6 +203,30 @@ export interface ResetsData {
   /** ISO 8601 instants, or null. */
   weeklyResetsAt: string | null;
   cooldownUntil: string | null;
+}
+
+/**
+ * The reset status as the claude.ai web session read it, kept beside the
+ * readings rather than in one (protocol §2.2).
+ *
+ * The OAuth endpoint answers every client but Claude Code's interactive CLI
+ * with `ineligible_reason: "surface"`; the web session answers the same
+ * question in full. A program that can reach that session feeds its answer in
+ * through `mergeWebResets`, and every reader picks between the two by the
+ * precedence rule in `effectiveResets`.
+ */
+export interface WebResets {
+  /** Unix ms at which the web session answered. */
+  fetchedAt: number;
+  resets: ResetsData;
+}
+
+/** Where the reset status a reader is shown came from, and when it was read there. */
+export interface ResetsOrigin {
+  /** `oauth`: the reading's own answer (§6). `web`: the claude.ai session's (§2.2). */
+  source: 'oauth' | 'web';
+  /** Unix ms. */
+  fetchedAt: number;
 }
 
 /** A limit scoped to a model family or a surface, with its share of the weekly allowance. */
@@ -257,6 +291,12 @@ export interface CacheEntry {
     rateLimitedCount: number;
     retryAfterUntil: number | null;
   };
+  /**
+   * The reset status from the claude.ai web session (§2.2). Written only by
+   * `mergeWebResets`; every other write carries it forward untouched, since it
+   * is a top-level key and those survive any participant's write (§2).
+   */
+  webResets?: unknown;
   /** Anything a newer participant wrote that this one does not understand. */
   [unknown: string]: unknown;
 }
@@ -300,8 +340,14 @@ export interface UsageData {
   reported?: string[];
   /** See `Reading.cloudCredit`. */
   cloudCredit?: CloudCreditData | null;
-  /** See `Reading.resets`. */
+  /**
+   * The reset status a reader should show: the reading's own (`Reading.resets`)
+   * or the web session's (§2.2), whichever the precedence rule picks. Read it
+   * together with `resetsOrigin`.
+   */
   resets?: ResetsData | null;
+  /** Where `resets` came from and how old it is. Absent when `resets` is. */
+  resetsOrigin?: ResetsOrigin;
   /** See `Reading.scoped`. */
   scoped?: ScopedLimit[];
 }

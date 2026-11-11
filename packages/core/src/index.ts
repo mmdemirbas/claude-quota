@@ -69,7 +69,14 @@ export {
   toReading,
   toUsageData,
   ensureUsageDir,
+  effectiveResets,
+  readResets,
+  webResetsOf,
 } from './cache.js';
+
+// The reset status as the claude.ai web session reads it (§2.2): the way in for
+// a program that can reach that session. The package itself never does.
+export { mergeWebResets, type MergeOpts, type MergeOutcome, type MergeRefusal } from './web-resets.js';
 
 // Coordination primitives, for a caller implementing its own fetch of a
 // different endpoint against the same account.
@@ -135,9 +142,11 @@ export type {
   Reading,
   ResetGrant,
   ResetsData,
+  ResetsOrigin,
   ScopedLimit,
   UsageApiResponse,
   UsageData,
   UsageResult,
+  WebResets,
 } from './types.js';
 export { BUCKET_API_FIELDS, BUCKET_KEYS, BUCKET_WINDOW_MS, SCHEMA_VERSION } from './types.js';
