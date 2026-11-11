@@ -5,11 +5,8 @@ import {
   getCreditGrant,
   ensureProfileCached,
   isFetchLockHeld,
-  mergeWebResets,
   writeFileSecure,
   warn,
-  MAX_RESPONSE_BODY,
-  type MergeRefusal,
 } from '@mmdemirbas/claude-usage';
 import { getGitStatus } from './git.js';
 import { render } from './render.js';
@@ -125,75 +122,6 @@ async function background(): Promise<void> {
   if (creditGrant.known) writeDashboardCreditGrant(creditGrant.value);
 }
 
-/**
- * `claude-quota import-resets [--fetched-at <unix ms>]`: the claude.ai web
- * session's usage answer on stdin, its reset block merged into the shared cache
- * (protocol §2.2). Whatever fetched the answer is not this program's business;
- * this reads stdin, never the network, and prints one line with no identifiers.
- * Exit 0 when the block was merged or a newer one already stands, 1 otherwise.
- */
-async function importResets(args: string[]): Promise<number> {
-  let fetchedAt: number | undefined;
-  const flag = args.indexOf('--fetched-at');
-  if (flag >= 0) {
-    fetchedAt = Number(args[flag + 1]);
-    if (!Number.isInteger(fetchedAt)) {
-      process.stderr.write('import-resets: --fetched-at takes unix milliseconds\n');
-      return 2;
-    }
-  }
-  const body = await readAll(process.stdin, MAX_RESPONSE_BODY);
-  if (body === null) {
-    process.stderr.write(`import-resets: more than ${MAX_RESPONSE_BODY} bytes on stdin; not a usage answer\n`);
-    return 1;
-  }
-  let answer: unknown;
-  try {
-    answer = JSON.parse(body);
-  } catch {
-    process.stderr.write('import-resets: stdin is not JSON\n');
-    return 1;
-  }
-  const outcome = await mergeWebResets(answer, { fetchedAt });
-  if (outcome.ok) {
-    process.stdout.write(
-      outcome.eligible
-        ? `import-resets: merged the web reset status: ${outcome.grants} grant(s), ${outcome.left} reset(s) left\n`
-        : 'import-resets: merged the web reset status: not eligible on that surface\n',
-    );
-    return 0;
-  }
-  if (outcome.reason === 'older-than-stored') {
-    process.stdout.write('import-resets: a block read later is already stored; kept it\n');
-    return 0;
-  }
-  process.stderr.write(`import-resets: not merged: ${IMPORT_REFUSALS[outcome.reason]}\n`);
-  return 1;
-}
-
-const IMPORT_REFUSALS: Record<Exclude<MergeRefusal, 'older-than-stored'>, string> = {
-  'not-a-usage-answer': 'stdin is not a JSON object',
-  'no-reset-block': 'the answer has no cedar_ember block (the web endpoint states it only when asked with ?cedar_ember=1)',
-  unreadable: 'the cedar_ember block does not have the expected shape',
-  'bad-time': '--fetched-at lies in the future',
-  busy: 'another program held the fetch lock past its staleness window',
-  'newer-schema': 'usage.json was written by a newer schema; standing down',
-  'write-failed': 'usage.json could not be written',
-};
-
-/** All of a stream as text, or null once it passes `cap` bytes. */
-async function readAll(stream: NodeJS.ReadableStream, cap: number): Promise<string | null> {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of stream) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : (chunk as Buffer);
-    size += buf.length;
-    if (size > cap) return null;
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
 // Run when executed directly
 const scriptPath = fileURLToPath(import.meta.url);
 const argvPath = process.argv[1];
@@ -202,15 +130,11 @@ const isSame = (a: string, b: string): boolean => {
   catch { return a === b; }
 };
 if (argvPath && isSame(argvPath, scriptPath)) {
-  if (process.argv[2] === 'import-resets') {
-    void importResets(process.argv.slice(3)).then((code) => {
-      process.exitCode = code;
-    });
-  } else if (process.argv.includes('--background')) {
+  if (process.argv.includes('--background')) {
     void background();
   } else {
     void main();
   }
 }
 
-export { main, importResets };
+export { main };

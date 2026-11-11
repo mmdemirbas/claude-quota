@@ -23,14 +23,6 @@ op_check() {
   ./ctl --check
 }
 
-op_carry_resets() {
-  if [[ ! -f dist/carry-web-resets.js ]]; then
-    echo "✗ dist/carry-web-resets.js is missing: ./ctl build first" >&2
-    exit 1
-  fi
-  node dist/carry-web-resets.js
-}
-
 op_deploy_link() {
   npm run build
   npm link

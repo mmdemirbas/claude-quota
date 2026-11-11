@@ -3,7 +3,6 @@ contract = 2
 
 [verbs]
 deploy = "Link it here, or cut a release"
-carry = "Bring a reading the OAuth endpoint does not give into the shared cache"
 
 [operations.dev]
 summary = "Watch mode: tsc --watch"
@@ -20,16 +19,6 @@ summary = "Run tests"
 
 [operations.check]
 summary = "Run the linter (tsc --noEmit + eslint), and ajans.toml against ctl"
-
-# The limit-reset status as the claude.ai web session reads it (protocol §2.2):
-# one GET through levent's jobs browser, piped to `claude-quota import-resets`.
-# Never a method or a body; it reads, and nothing here can spend a reset. No
-# levent on the machine: one line, exit 0. Grants change a few times a month,
-# and the jobs browser keeps the tab out of the everyday one, so hourly.
-[operations."carry resets"]
-summary = "Read the limit-reset status from claude.ai through levent (GET only) into the shared cache"
-intent = "custom"
-schedule = { every = "1h" }
 
 [operations."deploy link"]
 summary = "Build and link as the global 'claude-quota' binary"
