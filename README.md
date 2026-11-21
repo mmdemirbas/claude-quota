@@ -60,6 +60,9 @@ a short one.
 npm install -g @mmdemirbas/claude-quota
 ```
 
+npm has 0.2.11 today. This README follows `main`, which is ahead of it: the quotas and the pace
+arrows are the same in 0.2.11, its dashboard has an older card layout.
+
 Then point the statusline at it in `~/.claude/settings.json`:
 
 ```json
