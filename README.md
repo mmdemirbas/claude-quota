@@ -184,6 +184,12 @@ The on-disk format other tools can read is specified in
 node scripts/docs-figures.mjs tmp/figures   # regenerate the README figures' HTML from the renderer
 ```
 
+## Feedback
+
+- Something broken? [Report a problem](https://github.com/mmdemirbas/claude-quota/issues/new?template=bug.yml).
+- An idea, or a step that was harder than it should be? [Suggest an idea](https://github.com/mmdemirbas/claude-quota/issues/new?template=idea.yml).
+- A question, or not sure it is a bug? [Start a discussion](https://github.com/mmdemirbas/claude-quota/discussions).
+
 ## License
 
 [MIT](LICENSE)
