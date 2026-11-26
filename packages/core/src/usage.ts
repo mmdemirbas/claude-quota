@@ -1,4 +1,4 @@
-import type { UsageData, UsageResult } from './types.js';
+import type { Reading, UsageData, UsageResult } from './types.js';
 import { BUCKET_API_FIELDS } from './types.js';
 import { readCredentials, getPlanName } from './credentials.js';
 import {
@@ -94,6 +94,32 @@ export function readCachedUsage(now: number = Date.now()): UsageResult {
  * one wrote. A participant that is the only one running still gets a number,
  * because it is also the one that fetches.
  */
+/**
+ * How far a window's share must fall, in points, before the fall is a start-over
+ * rather than the API's rounding.
+ */
+const START_OVER_POINTS = 2;
+
+/**
+ * Whether the five hours or the week started over before the reset the last good
+ * reading named: its share fell while that reset was still ahead. A scheduled
+ * reset is not this - by then `now` is past the moment the prior reading gave.
+ */
+export function startedOverEarly(prior: Reading | null, usage: UsageData, now: number): boolean {
+  if (prior === null) return false;
+  const windows: Array<[string, number | null]> = [
+    ['fiveHour', usage.fiveHour],
+    ['sevenDay', usage.sevenDay],
+  ];
+  for (const [key, share] of windows) {
+    const before = prior.buckets[key];
+    if (before == null || before.utilization == null || share == null) continue;
+    const due = before.resetsAt === null ? Number.NaN : Date.parse(before.resetsAt);
+    if (Number.isFinite(due) && now < due && share <= before.utilization - START_OVER_POINTS) return true;
+  }
+  return false;
+}
+
 export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
   const now = Date.now();
 
@@ -284,6 +310,26 @@ export async function getUsage(opts?: GetUsageOpts): Promise<UsageResult> {
         : undefined,
       scoped: parseScopedLimits(result.data.limits, result.data.weekly_scoped_shares),
     };
+
+    /*
+     * A window that started over before its reset was due says the account
+     * changed under the cached profile: an upgrade starts both windows afresh
+     * (2026-11-26: a Pro account moved to Max read "Pro" for a day, because the
+     * profile is kept 24 hours and the CLI's credential keeps the plan it was
+     * issued with). A reset spent on claude.ai looks the same and costs the same
+     * one request. Only here, on a fetch, and only on that change: the next
+     * reading compares with this one and finds nothing to re-read for.
+     */
+    if (realTransport || opts?.profileFetcher !== undefined) {
+      if (startedOverEarly(readEntry()?.lastGood ?? null, usage, now)) {
+        try {
+          await ensureProfileCached(opts?.profileFetcher, { force: true });
+          usage.planName = livePlanName(now) ?? usage.planName;
+        } catch (error) {
+          warnProfileRefreshFailed(error instanceof Error ? `${error.name}: ${error.message}` : 'unexpected failure');
+        }
+      }
+    }
 
     const reading = toReading(usage, now, priorBuckets());
     updateEntry(now, (entry) => {

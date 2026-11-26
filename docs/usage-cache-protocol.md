@@ -487,7 +487,10 @@ the version. Anything that changes the meaning of an existing field does.
   table of the names the Max tiers were sold under from November 2026, by
   multiplier (`MAX_TIER_NAMES`: 5x is "Max", 20x is "Ultra"), and to
   "Max (tier unknown)" for a Max plan whose multiplier nothing states. It is
-  cached separately and is a label, not a measurement.
+  cached separately and is a label, not a measurement. The cache is kept a day,
+  and the reference implementation reads it again at once when a fresh reading
+  shows the five hours or the week starting over before its reset was due: a
+  plan change does exactly that, and waiting out the day would name the old plan.
 - **Prepaid credit grant.** A separate endpoint on a different cadence.
 - **Projection.** Where a window lands by its reset is a modelling choice, not a
   reading, and participants legitimately disagree. Only measurements go in these

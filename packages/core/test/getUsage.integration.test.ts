@@ -302,6 +302,34 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
     assert.equal(asked.length, 1);
   });
 
+  test('reads the profile again at once when a window starts over before its reset', async () => {
+    // A Pro account, read and cached.
+    const asked: string[] = [];
+    const pro = { organization: { uuid: 'org-1', organization_type: 'claude_pro', rate_limit_tier: 'default_claude_ai' } };
+    const max = { organization: { uuid: 'org-1', organization_type: 'claude_max', rate_limit_tier: 'default_claude_max_5x' } };
+    const full: UsageApiResponse = {
+      five_hour: { utilization: 100, resets_at: new Date(Date.now() + 2 * 3600_000).toISOString() },
+      seven_day: { utilization: 16, resets_at: new Date(Date.now() + 6 * 86400_000).toISOString() },
+    };
+    await getUsage({ fetcher: makeFetcher({ data: full }), profileFetcher: async (token) => { asked.push(token); return pro; } });
+    assert.equal(asked.length, 1);
+
+    // Still climbing: nothing says the plan moved, and the warm profile is not asked again.
+    const climbing: UsageApiResponse = { ...full, seven_day: { ...full.seven_day!, utilization: 18 } };
+    await getUsage({ forceRefresh: true, fetcher: makeFetcher({ data: climbing }), profileFetcher: async (token) => { asked.push(token); return pro; } });
+    assert.equal(asked.length, 1);
+
+    // Upgraded: both windows start afresh hours before the five hours were due.
+    const afresh: UsageApiResponse = {
+      five_hour: { utilization: 3, resets_at: new Date(Date.now() + 5 * 3600_000).toISOString() },
+      seven_day: { utilization: 0, resets_at: new Date(Date.now() + 7 * 86400_000).toISOString() },
+    };
+    const result = await getUsage({ forceRefresh: true, fetcher: makeFetcher({ data: afresh }), profileFetcher: async (token) => { asked.push(token); return max; } });
+    assert.equal(asked.length, 2, 'the profile is read again on the start-over, warm or not');
+    assert.equal(result.data?.planName, 'Max');
+    assert.equal(readEntryFile().reading?.planName, 'Max', 'every participant reads the new name');
+  });
+
   test('names the plan from the profile\'s own display name over the tier table', async () => {
     const result = await getUsage({
       fetcher: makeFetcher({ data: goodResponse }),

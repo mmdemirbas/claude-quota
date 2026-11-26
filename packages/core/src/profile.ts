@@ -140,9 +140,17 @@ export function warnProfileRefreshFailed(reason: string): void {
   warn('profile refresh failed', { reason });
 }
 
-export async function ensureProfileCached(fetcher: FetchProfileFn = fetchProfile): Promise<void> {
+/**
+ * `force` reads the profile again however fresh the cache is: for a moment that
+ * says the plan may have changed (`startedOverEarly` in usage.ts), which a
+ * 24-hour TTL would otherwise hide for a day.
+ */
+export async function ensureProfileCached(
+  fetcher: FetchProfileFn = fetchProfile,
+  opts: { force?: boolean } = {},
+): Promise<void> {
   const now = Date.now();
-  if (readProfileCache(now)) return;
+  if (!opts.force && readProfileCache(now)) return;
 
   const creds = readCredentials(now);
   if (!creds) return;
@@ -156,7 +164,7 @@ export async function ensureProfileCached(fetcher: FetchProfileFn = fetchProfile
   try {
     // Re-check inside the lock: a peer may have written between our miss and
     // our acquisition, and the round trip would be wasted.
-    if (readProfileCache(now)) return;
+    if (!opts.force && readProfileCache(now)) return;
 
     let profile: ProfileApiResponse | null;
     try {
