@@ -9,6 +9,8 @@
  * processes in it.
  *
  *   node race-worker.js lock  <lockPath>              → prints WON or LOST
+ *   node race-worker.js hold  <lockPath>              → prints WON and keeps the
+ *                                                       lock until stdin closes
  *   node race-worker.js append <readingsPath> <n>     → appends n lines
  */
 import * as fs from 'node:fs';
@@ -44,6 +46,20 @@ if (mode === 'reclaim') {
     held.release();
     process.exit(0);
   }, 600);
+} else if (mode === 'hold') {
+  // The parent decides when the hold ends, so its assertions about a held lock
+  // do not race a timer in this process.
+  const lock = acquireFetchLock(Date.now(), target);
+  if (lock === null) {
+    process.stdout.write('LOST\n');
+    process.exit(0);
+  }
+  process.stdout.write('WON\n');
+  process.stdin.on('end', () => {
+    lock.release();
+    process.exit(0);
+  });
+  process.stdin.resume();
 } else if (mode === 'append') {
   // Each line is tagged with this pid so the reader can tell whose is whose,
   // and padded so a line is comfortably larger than a stdio buffer boundary —

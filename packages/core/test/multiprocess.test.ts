@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { acquireFetchLock, isFetchLockHeld } from '../src/lock.js';
 
@@ -22,6 +23,8 @@ import { acquireFetchLock, isFetchLockHeld } from '../src/lock.js';
  */
 
 const isPosix = process.platform !== 'win32';
+/** Upper bound on waiting for a worker; reaching it is a failure, not a pace. */
+const DEADLINE_MS = 30_000;
 const WORKER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'helpers', 'race-worker.js');
 
 function run(args: string[]): Promise<string> {
@@ -65,14 +68,26 @@ describe('cross-process coordination', { skip: !isPosix }, () => {
 
   test('§4 a lock held by a live process is not stolen by a peer in this one', async () => {
     const lockPath = path.join(dir, 'held.lock');
-    const held = run(['lock', lockPath]);
-    // The worker holds for 600 ms; give it time to actually take the lock.
-    await new Promise((r) => setTimeout(r, 150));
+    const holder = spawn(process.execPath, [WORKER, 'hold', lockPath], {
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const exited = once(holder, 'exit');
+    try {
+      // The worker prints WON after it has the lock. Wait for that line, not for
+      // a fixed delay: starting a process can take seconds on a loaded machine.
+      const [said] = await once(holder.stdout, 'data', { signal: AbortSignal.timeout(DEADLINE_MS) });
+      assert.equal(String(said).trim(), 'WON');
 
-    assert.equal(isFetchLockHeld(Date.now(), lockPath), true);
-    assert.equal(acquireFetchLock(Date.now(), lockPath), null, 'a fresh lock must not be reclaimed');
+      assert.equal(isFetchLockHeld(Date.now(), lockPath), true);
+      assert.equal(acquireFetchLock(Date.now(), lockPath), null, 'a fresh lock must not be reclaimed');
 
-    assert.equal(await held, 'WON');
+      holder.stdin.end();
+      const [code] = await exited;
+      assert.equal(code, 0);
+      assert.equal(isFetchLockHeld(Date.now(), lockPath), false, 'release must unlink');
+    } finally {
+      if (holder.exitCode === null) holder.kill();
+    }
   });
 
   test('§4 a crashed holder\'s lock is reclaimed, not inherited', async () => {
