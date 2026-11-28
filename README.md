@@ -6,7 +6,7 @@ with a pace arrow that says whether you will run out before the window resets.**
 [![npm](https://img.shields.io/npm/v/%40mmdemirbas%2Fclaude-quota)](https://www.npmjs.com/package/@mmdemirbas/claude-quota)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-[Website](https://mmdemirbas.github.io/claude-quota/) ·
+[Website](https://tools.mdemirbas.com/claude-quota/) ·
 [npm](https://www.npmjs.com/package/@mmdemirbas/claude-quota) ·
 [Source](https://github.com/mmdemirbas/claude-quota) ·
 [Changelog](CHANGELOG.md) ·
