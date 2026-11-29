@@ -9,6 +9,7 @@ jobs:
   publish:
     name: Publish to npm
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       id-token: write   # required for npm provenance attestation
@@ -25,6 +26,20 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+
+      # The statusline installs this from npm, so it goes first. Its version
+      # moves on its own, and npm refuses to publish one twice.
+      - name: Publish @mmdemirbas/claude-usage if this version is new
+        run: |
+          version=$(node -p "require('./packages/core/package.json').version")
+          if [ "$(npm view "@mmdemirbas/claude-usage@$version" version 2>/dev/null)" = "$version" ]; then
+            echo "claude-usage $version is already on npm"
+          else
+            npm publish -w @mmdemirbas/claude-usage --provenance --access public
+          fi
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
       - run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

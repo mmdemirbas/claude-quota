@@ -17,6 +17,7 @@
   ],
   "scripts": {
     "build": "tsc",
+    "prepack": "npm run build",
     "test": "tsc -p tsconfig.test.json && node --import ./dist-test/test/helpers/no-network.js --test dist-test/test/*.test.js",
     "lint": "tsc --noEmit && eslint src/ test/"
   },
@@ -25,12 +26,19 @@
     "quota",
     "usage"
   ],
-  "author": "Muhammed Demirbas <https://github.com/mdemirbas>",
+  "author": "Muhammed Demirbas <https://github.com/mmdemirbas>",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mmdemirbas/claude-quota.git",
+    "url": "git+https://github.com/mmdemirbas/claude-quota.git",
     "directory": "packages/core"
+  },
+  "homepage": "https://github.com/mmdemirbas/claude-quota/tree/main/packages/core#readme",
+  "bugs": {
+    "url": "https://github.com/mmdemirbas/claude-quota/issues"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "engines": {
     "node": ">=18.0.0"

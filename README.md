@@ -33,7 +33,7 @@ a short one.
 | `ctx:██░░░░░░░░  23%` | Context window: a 10-cell bar and the percentage |
 | `dashboard` | An OSC 8 hyperlink to the HTML dashboard (below); plain text on terminals without link support |
 | `lakelab git:(main*)` | Project directory and branch; `*` means a dirty working tree |
-| `max 5x` | Plan name and multiplier |
+| `max` | Plan name, such as `pro`, `max` or `ultra` |
 | `5h:` `7d:` `snt:` `ops:` | The 5-hour session window, the 7-day all-models window, the 7-day Sonnet and Opus windows |
 | `█████░░░░░  31%` | Used share of the window |
 | `↗145%` `→ 90%` `↘ 74%` | Pace: the projected share at the end of the window. Over 100 % means the quota runs out before it resets |
@@ -59,8 +59,6 @@ a short one.
 ```bash
 npm install -g @mmdemirbas/claude-quota
 ```
-
-npm has 0.3.1. This README follows `main`, which is ahead of it.
 
 Then point the statusline at it in `~/.claude/settings.json`:
 
@@ -160,9 +158,10 @@ when stdout is piped), then `$COLUMNS` / `$LINES`, then defaults.
   `~/.claude/.credentials.json` as the fallback on other hosts. The fallback is refused unless it
   is `0600` and owned by the current user, so a token planted by another local user is never
   used.
-- **Cache files.** `data.js`, `credit-grant.js`, `.profile-cache.json` and `dashboard.html`
-  live under `~/.claude/plugins/claude-quota/` with mode `0600`, and the renderer refuses to read
-  a cache file with broader permissions — a second local user cannot feed the dashboard.
+- **Cache files.** The shared readings live under `~/.claude/usage/`; the dashboard files
+  (`dashboard.html`, `data.js`, `credit-grant.js`) live under `~/.claude/plugins/claude-quota/`.
+  All are written with mode `0600`, and a shared file with broader permissions is not read — a
+  second local user cannot feed the numbers.
 - **Dashboard output.** Every externally sourced string (today, the plan name) is HTML-escaped
   before it reaches `dashboard.html`; a tampered API response cannot run script in the page.
 - **HTTPS.** Calls to `api.anthropic.com` use Node's system trust store with TLS 1.2 as the
@@ -175,7 +174,8 @@ when stdout is piped), then `$COLUMNS` / `$LINES`, then defaults.
   disables all warnings.
 
 The on-disk format other tools can read is specified in
-[the usage cache protocol](docs/usage-cache-protocol.md).
+[the usage cache protocol](docs/usage-cache-protocol.md). A Node.js program can use the same
+cache through [`@mmdemirbas/claude-usage`](packages/core/README.md).
 
 ## Development
 

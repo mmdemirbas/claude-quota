@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-11-29
+
+The usage numbers now live in their own package, `@mmdemirbas/claude-usage`. The statusline is
+one of its users. Other programs on the same machine can share one cached reading, so several
+of them cost one API call.
+
+### Added
+- `@mmdemirbas/claude-usage` 1.0.0: the shared cache, the reading history and a read-only
+  credential reader. The file format is in `docs/usage-cache-protocol.md`.
+- A reading records which quota buckets the API sent, the scoped limits, the limit-reset status
+  and the cloud credit.
+
+### Changed
+- Max plans use their current names: "Max 5x" is "Max", "Max 20x" is "Ultra". The name comes
+  from the account profile when the profile has one.
+- The shared files moved to `~/.claude/usage/`.
+- macOS: the Keychain is read again only when the Keychain changes.
+- `./ctl` replaces the `run` script.
+
+### Fixed
+- A second account set up with `CLAUDE_CONFIG_DIR` could read the default account's token from
+  the Keychain.
+- The statusline process could stay alive after it had printed.
+- After a plan upgrade the old plan name could stay on screen.
+- Two sessions could fetch at the same time after a crashed one left its lock.
+- Line widths are measured in terminal columns, so wide and combined characters fit.
+- The dashboard file was not rewritten when the new one had the same size.
+
+## 0.2.3 to 0.3.1 — April 2026
 
 ### Added
 - Projected-use bar coloring: the empty portion of each quota/money bar is now coloured to
@@ -21,8 +49,8 @@
 - 163 unit tests (up from 100)
 
 ### Changed
-- Cache TTLs reduced: hard TTL 5 min → 2 min; soft TTL 2 min → 45 s. Metrics now stay at most
-  ~45 s stale in active sessions (background refresh triggers after 45 s), and force-refresh
+- Cache TTLs reduced: hard TTL 5 min → 2 min; soft TTL 2 min → 90 s. Metrics now stay at most
+  ~90 s stale in active sessions (background refresh triggers after 90 s), and force-refresh
   after 2 min if the background process silently fails.
 
 ### Fixed

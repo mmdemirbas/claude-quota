@@ -29,6 +29,27 @@ op_deploy_link() {
   echo "Installed. 'claude-quota' now points to $(pwd)/dist/index.js"
 }
 
+# The statusline installs @mmdemirbas/claude-usage from npm, not from this
+# checkout. A release must pin the version that is here, and core changes since
+# the last release ($1) need a new version: npm keeps the old content otherwise.
+check_core_version() {
+  local last="$1" here pinned before
+  here=$(node -p "require('./packages/core/package.json').version")
+  pinned=$(node -p "require('./package.json').dependencies['@mmdemirbas/claude-usage']")
+  if [[ "$pinned" != "$here" ]]; then
+    echo "✗ package.json pins claude-usage $pinned, packages/core is $here." >&2
+    return 1
+  fi
+  git diff --quiet "$last" -- packages/core/src && return 0
+  # Empty when the last release had no packages/core yet.
+  before=$(git show "$last:packages/core/package.json" 2>/dev/null |
+    node -p "JSON.parse(require('fs').readFileSync(0)).version" 2>/dev/null || true)
+  if [[ "$before" == "$here" ]]; then
+    echo "✗ packages/core/src changed since $last but is still $here — bump its version and the pin." >&2
+    return 1
+  fi
+}
+
 op_deploy_release() {
   local bump="${1:-patch}"
 
@@ -41,6 +62,8 @@ op_deploy_release() {
     echo "✗ uncommitted changes — commit or stash first." >&2
     exit 1
   fi
+
+  check_core_version "$(git describe --tags --abbrev=0 --match 'v*')"
 
   # Bump version in package.json + package-lock.json (no git tag)
   npm version "$bump" --no-git-tag-version
