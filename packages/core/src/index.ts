@@ -32,8 +32,9 @@ export { ensureProfileCached, getCreditGrant, readProfileCache, type FetchProfil
 // The OAuth credential this config directory owns, for a caller that talks to
 // another account endpoint itself. Read-only: refreshing belongs to Claude
 // Code, which writes the renewed credential back where this reads it. Expired
-// reads as null.
-export { readCredentials, type Credentials } from './credentials.js';
+// reads as null; `readCredentialState` says whether that null is a login whose
+// time is over or no login at all, without the token.
+export { readCredentials, readCredentialState, type Credentials, type CredentialState } from './credentials.js';
 
 // Plan labels as data: the tier table the name falls back to when the profile
 // carries no display name, and the labels one tier was sold under before the

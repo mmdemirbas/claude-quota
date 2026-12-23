@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { canonicalPlanName, getPlanName, MAX_TIER_UNKNOWN, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName, keychainReader, KEYCHAIN_RECHECK_MS, type KeychainDeps } from '../src/credentials.js';
+import { canonicalPlanName, credentialStateOf, getPlanName, MAX_TIER_UNKNOWN, parseCredentials, readFromFile, type CredentialsFile, keychainServiceName, keychainReader, KEYCHAIN_RECHECK_MS, type KeychainDeps } from '../src/credentials.js';
 
 const NOW = 1_700_000_000_000; // fixed reference timestamp (ms)
 
@@ -338,5 +338,74 @@ describe('keychainReader holds a lookup until the keychain changes', () => {
     read(NOW);
     read(NOW);
     assert.equal(state.calls, 2);
+  });
+});
+
+/*
+ * `readCredentials` answers null for a login whose time is over and for no login
+ * at all. A reader that draws quota says different things for the two, and only
+ * one of them can be mended without a person.
+ */
+describe('credentialStateOf tells a lapsed login from none', () => {
+  const login = (over: Record<string, unknown> = {}) =>
+    ({ claudeAiOauth: { accessToken: 'a', refreshToken: 'r', expiresAt: NOW + 1, ...over } }) as CredentialsFile;
+
+  test('valid until the moment it names', () => {
+    assert.deepEqual(credentialStateOf(login(), NOW), { state: 'valid', expiresAt: NOW + 1 });
+  });
+
+  test('lapsed at that moment, and says when', () => {
+    assert.deepEqual(credentialStateOf(login({ expiresAt: NOW }), NOW), { state: 'lapsed', expiresAt: NOW });
+  });
+
+  test('a time that is not a number is lapsed, as readCredentials treats it', () => {
+    assert.deepEqual(credentialStateOf(login({ expiresAt: 'soon' }), NOW), { state: 'lapsed', expiresAt: null });
+  });
+
+  // What Claude Code leaves behind when the server refuses the renewal (2.1.357).
+  test('a login with its tokens blanked is signed out', () => {
+    assert.equal(credentialStateOf(login({ accessToken: '', refreshToken: '', expiresAt: 0 }), NOW).state, 'signed_out');
+  });
+
+  test('nothing to renew it with is signed out', () => {
+    assert.equal(credentialStateOf(login({ refreshToken: undefined, expiresAt: 0 }), NOW).state, 'signed_out');
+    assert.equal(credentialStateOf({}, NOW).state, 'signed_out');
+  });
+
+  test('the answer carries no token', () => {
+    assert.deepEqual(Object.keys(credentialStateOf(login(), NOW)).sort(), ['expiresAt', 'state']);
+  });
+});
+
+describe('keychainReader.state', () => {
+  const secret = (expiresAt: number) =>
+    JSON.stringify({ claudeAiOauth: { accessToken: 'a', refreshToken: 'r', expiresAt } });
+  const reader = (answer: (args: readonly string[]) => string | null) =>
+    keychainReader({ find: answer, signature: () => 'v1', clock: () => NOW });
+
+  test('no item in either shape is signed out', () => {
+    assert.equal(reader(() => null).state(NOW).state, 'signed_out');
+  });
+
+  test('a keychain that did not answer is unknown, never signed out', () => {
+    assert.equal(
+      reader(() => {
+        throw new Error('locked');
+      }).state(NOW).state,
+      'unknown',
+    );
+  });
+
+  test('a lapsed item stands although the other lookup failed', () => {
+    const read = reader((args) => {
+      if (args.includes('-a')) return secret(NOW - 5);
+      throw new Error('timeout');
+    });
+    assert.deepEqual(read.state(NOW), { state: 'lapsed', expiresAt: NOW - 5 });
+  });
+
+  test('a valid item under the second shape wins over a lapsed first', () => {
+    const read = reader((args) => secret(args.includes('-a') ? NOW - 5 : NOW + 5));
+    assert.equal(read.state(NOW).state, 'valid');
   });
 });

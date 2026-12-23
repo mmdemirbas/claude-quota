@@ -40,6 +40,7 @@ const lastWeek = readReadings(Date.now() - 7 * 24 * 60 * 60_000);
 | `readCachedUsage()` | Returns the cached reading. Never uses the network. |
 | `readReadings(sinceMs)` | Returns the reading history, oldest first. |
 | `readCredentials()` | Returns the OAuth credential of the current config directory. Returns `null` if it has expired. |
+| `readCredentialState()` | Says where that login stands: `valid`, `lapsed` (Claude Code renews it when it next runs), `signed_out` or `unknown`, and when it ends. Returns no token. |
 
 ## What it reads and writes
 

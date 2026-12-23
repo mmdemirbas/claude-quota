@@ -90,6 +90,32 @@ export function parseCredentials(data: CredentialsFile, now: number): Credential
   };
 }
 
+/**
+ * Where this directory's login stands, for a caller that must tell the two
+ * reasons `readCredentials` answers null apart:
+ * - `lapsed`: signed in, and the access token's time is over. Claude Code renews
+ *   it when it next runs on this directory; nobody has to sign in.
+ * - `signed_out`: no login here, or one with nothing left to renew it.
+ * - `unknown`: the keychain did not answer, so neither may be claimed.
+ *
+ * The state and the time only: no token leaves this module through it.
+ */
+export interface CredentialState {
+  state: 'valid' | 'lapsed' | 'signed_out' | 'unknown';
+  /** When the access token ends or ended, epoch ms; null when the login names no time. */
+  expiresAt: number | null;
+}
+
+const SIGNED_OUT: CredentialState = { state: 'signed_out', expiresAt: null };
+
+/** One stored login, judged by the same rule as `parseCredentials`. Exported for testing. */
+export function credentialStateOf(data: CredentialsFile, now: number): CredentialState {
+  const oauth = data.claudeAiOauth;
+  const expiresAt = typeof oauth?.expiresAt === 'number' ? oauth.expiresAt : null;
+  if (parseCredentials(data, now)) return { state: 'valid', expiresAt };
+  return oauth?.accessToken && oauth.refreshToken ? { state: 'lapsed', expiresAt } : SIGNED_OUT;
+}
+
 /** What reading the keychain needs from the machine. Exported for testing. */
 export interface KeychainDeps {
   /** One `security` lookup: the secret, or null when the item does not exist. Throws on any other failure. */
@@ -126,7 +152,9 @@ interface Held {
  * tries again. Expiry is judged on every call from the held secret, so a held
  * credential turns null at its `expiresAt` exactly as a fresh read would.
  */
-export function keychainReader(deps: KeychainDeps): (now: number) => Credentials | null {
+export function keychainReader(
+  deps: KeychainDeps,
+): ((now: number) => Credentials | null) & { state(now: number): CredentialState } {
   const held = new Map<string, Held>();
 
   /** The secret, null for no such item, undefined when the lookup failed. */
@@ -149,7 +177,8 @@ export function keychainReader(deps: KeychainDeps): (now: number) => Credentials
     }
   }
 
-  return (now) => {
+  /** Every lookup for this directory's one service, in the order they are tried. */
+  function* secrets(): Generator<string | null | undefined> {
     const service = getServiceName();
     let accountName: string | null = null;
     try {
@@ -163,8 +192,12 @@ export function keychainReader(deps: KeychainDeps): (now: number) => Credentials
     if (accountName) attempts.push(['find-generic-password', '-s', service, '-a', accountName, '-w']);
     attempts.push(['find-generic-password', '-s', service, '-w']);
 
-    for (const args of attempts) {
-      const raw = lookup(args)?.trim();
+    for (const args of attempts) yield lookup(args);
+  }
+
+  const read = (now: number): Credentials | null => {
+    for (const secret of secrets()) {
+      const raw = secret?.trim();
       if (!raw) continue;
       try {
         const creds = parseCredentials(JSON.parse(raw) as CredentialsFile, now);
@@ -175,6 +208,26 @@ export function keychainReader(deps: KeychainDeps): (now: number) => Credentials
     }
     return null;
   };
+
+  const state = (now: number): CredentialState => {
+    let best = SIGNED_OUT;
+    let unanswered = false;
+    for (const secret of secrets()) {
+      if (secret === undefined) unanswered = true;
+      const raw = secret?.trim();
+      if (!raw) continue;
+      try {
+        const one = credentialStateOf(JSON.parse(raw) as CredentialsFile, now);
+        if (one.state === 'valid') return one;
+        if (one.state === 'lapsed') best = one;
+      } catch {
+        // Not JSON — try the next attempt
+      }
+    }
+    return best === SIGNED_OUT && unanswered ? { state: 'unknown', expiresAt: null } : best;
+  };
+
+  return Object.assign(read, { state });
 }
 
 function findWithSecurity(args: readonly string[]): string | null {
@@ -218,6 +271,11 @@ function readFromKeychain(now: number): Credentials | null {
 
 /** Exported for testing. Reads `.credentials.json` under the Claude config dir. */
 export function readFromFile(now: number): Credentials | null {
+  const data = credentialsFile();
+  return data && parseCredentials(data, now);
+}
+
+function credentialsFile(): CredentialsFile | null {
   const credPath = path.join(configDir(), '.credentials.json');
   // Refuse to read if perms/ownership would let another local user swap or
   // read the file. A compromised .credentials.json exposes a usable OAuth
@@ -227,8 +285,7 @@ export function readFromFile(now: number): Credentials | null {
   });
   if (raw == null) return null;
   try {
-    const data: CredentialsFile = JSON.parse(raw);
-    return parseCredentials(data, now);
+    return JSON.parse(raw) as CredentialsFile | null;
   } catch {
     return null;
   }
@@ -237,6 +294,16 @@ export function readFromFile(now: number): Credentials | null {
 /** Read OAuth credentials — Keychain first, file fallback */
 export function readCredentials(now: number = Date.now()): Credentials | null {
   return readFromKeychain(now) ?? readFromFile(now);
+}
+
+/** Why `readCredentials` answers what it does: Keychain first, file fallback, like it. */
+export function readCredentialState(now: number = Date.now()): CredentialState {
+  const kept = process.platform === 'darwin' ? readFromKeychainHeld.state(now) : SIGNED_OUT;
+  if (kept.state === 'valid') return kept;
+  const data = credentialsFile();
+  const filed = data ? credentialStateOf(data, now) : SIGNED_OUT;
+  if (filed.state === 'valid' || kept.state === 'signed_out') return filed;
+  return kept;
 }
 
 /**
