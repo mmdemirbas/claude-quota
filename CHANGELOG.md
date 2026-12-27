@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Extra usage that is on with no readable monthly limit counts as on. It read as "no answer", so
+  a program guarding against real spending could not tell. `monthlyLimit` is then `null`.
+
 ## 0.4.0 — 2026-11-29
 
 The usage numbers now live in their own package, `@mmdemirbas/claude-usage`. The statusline is

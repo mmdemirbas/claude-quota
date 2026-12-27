@@ -1025,7 +1025,8 @@ function renderDashboard() {
     }
 
     // Foot left: pace gauge. Foot right: reset stack (1st of next month).
-    const pmHtml = paceGauge(cur, elapsedPct);
+    // Without a limit there is no pace to show; the gauge draws a dash.
+    const pmHtml = paceGauge(cur, monthlyLimit > 0 ? elapsedPct : null);
     const monthEndMs = monthEndAt - d.now;
     const footRight = '<span class="aside stack">'
       + '<span><span class="lbl">resets in</span> <span class="v">' + fmt(monthEndMs) + '</span></span>'
@@ -1056,7 +1057,7 @@ function renderDashboard() {
       +   '<span>' + footRight + '</span>'
       + '</div>'
       + '<div class="ms-summary">'
-      +   '<span class="item"><span class="lbl">limit</span><span class="v">' + fmtMoney(monthlyLimit) + '</span></span>'
+      +   '<span class="item"><span class="lbl">limit</span><span class="v">' + fmtMoney(e.monthlyLimit) + '</span></span>'
       +   (balance != null
             ? '<span class="item"><span class="lbl">balance</span><span class="v">' + fmtMoney(balance) + '</span><span class="v-2"> of ' + fmtMoney(e.creditGrant) + ' grant</span></span>'
             : '')

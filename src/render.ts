@@ -578,8 +578,6 @@ function renderExtraUsage(usage: UsageData, now: number, detail: DetailLevel): s
   }
 
   const { usedCredits, monthlyLimit, creditGrant } = usage.extraUsage;
-  const usedPct = Math.min(100, Math.round((usedCredits / monthlyLimit) * 100));
-  const ratio = usedCredits / monthlyLimit;
 
   // Balance suffix: " ($XX.XX)" when credit grant is known
   const balStr = creditGrant !== null
@@ -588,6 +586,13 @@ function renderExtraUsage(usage: UsageData, now: number, detail: DetailLevel): s
 
   // value: right-justified in 4 chars (matches pct field in renderQuota)
   const valueStr = formatMoney(usedCredits).padStart(4);
+
+  // On with no known limit: nothing to take a share of, so the spend alone.
+  if (monthlyLimit === null) {
+    return `${dim(' ●$:')} ${valueStr}${balStr}`;
+  }
+  const usedPct = Math.min(100, Math.round((usedCredits / monthlyLimit) * 100));
+  const ratio = usedCredits / monthlyLimit;
 
   if (detail === 'compact') {
     return `${dim(' ●$:')} ${moneyValueColor(ratio)}${valueStr}${R}${balStr}`;

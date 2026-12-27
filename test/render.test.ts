@@ -330,6 +330,18 @@ describe('extra usage rendering', () => {
     assert.ok(hasGlyph, 'pace glyph missing from extra usage');
   });
 
+  test('on without a limit: the spend alone, no bar and no share of a limit', () => {
+    const noLimit: UsageData = {
+      ...baseUsage,
+      extraUsage: { enabled: true, monthlyLimit: null, usedCredits: 50, creditGrant: null },
+    };
+    const { line3 } = capture({ stdin: baseStdin, usage: noLimit, git: null, now });
+    const extra = line3.split('●$:')[1] ?? '';
+    assert.ok(extra.includes('$50'), 'current spend missing');
+    assert.doesNotMatch(line3, /NaN|Infinity|null/);
+    assert.doesNotMatch(extra, /[↘→↗/]/);
+  });
+
   test('$0 spent still shows pace (projected $0)', () => {
     const zeroed: UsageData = {
       ...baseUsage,

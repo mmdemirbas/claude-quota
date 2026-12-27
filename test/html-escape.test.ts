@@ -74,7 +74,7 @@ describe('dashboard XSS resistance', () => {
     return ts.slice(from, end).replace(/\\`/g, '`').replace(/\\\\/g, '\\');
   }
 
-  function runDashboardWith(planName: string): string {
+  function runDashboardWith(planName: string, extraUsage: unknown = null): string {
     const ts = loadDashboardHtml();
     const jsSource = extractJsBlock(ts);
 
@@ -95,7 +95,7 @@ describe('dashboard XSS resistance', () => {
         sevenDay: null, sevenDayResetAt: null,
         sonnet: null, sonnetResetAt: null,
         opus: null, opusResetAt: null,
-        extraUsage: null,
+        extraUsage,
         fetchedAt: Date.now(),
       },
       timestamp: Date.now(),
@@ -115,6 +115,14 @@ describe('dashboard XSS resistance', () => {
   test('safe plan names render as-is', () => {
     const html = runDashboardWith('Max 20x');
     assert.ok(html.includes('Max 20x'), 'benign name should appear');
+  });
+
+  test('extra usage on without a limit: the spend, and a dash for the limit', () => {
+    const html = runDashboardWith('Max 20x', { enabled: true, monthlyLimit: null, usedCredits: 50, creditGrant: null });
+    const card = html.slice(html.indexOf('Extra usage'));
+    assert.ok(card.includes('$50.00'), 'spend missing');
+    assert.match(card, /limit<\/span><span class="v">—</);
+    assert.doesNotMatch(card, /NaN|Infinity|projected end/);
   });
 
   test('script-tag injection does not land in DOM', () => {

@@ -161,15 +161,26 @@ describe('parseExtraUsage', () => {
     assert.deepEqual(result, { enabled: false });
   });
 
-  test('returns null when monthly_limit is 0 (avoids $0/$0 display)', () => {
-    assert.equal(
+  // On is on, whatever the amounts say. A reader that guards against spending
+  // real money must not take "on, limit unreadable" for "no answer".
+  const ON_WITHOUT_A_LIMIT = { enabled: true, monthlyLimit: null, usedCredits: 0, creditGrant: null };
+
+  test('monthly_limit 0: on, with no limit (avoids $0/$0 display)', () => {
+    assert.deepEqual(
       parseExtraUsage({ is_enabled: true, monthly_limit: 0, used_credits: 0 }),
-      null,
+      ON_WITHOUT_A_LIMIT,
     );
   });
 
-  test('returns null when monthly_limit is absent', () => {
-    assert.equal(parseExtraUsage({ is_enabled: true }), null);
+  test('monthly_limit absent: on, with no limit', () => {
+    assert.deepEqual(parseExtraUsage({ is_enabled: true }), ON_WITHOUT_A_LIMIT);
+  });
+
+  test('no limit, but the spend is readable: the spend is kept', () => {
+    assert.deepEqual(
+      parseExtraUsage({ is_enabled: true, used_credits: 1250 }),
+      { ...ON_WITHOUT_A_LIMIT, usedCredits: 12.5 },
+    );
   });
 
   test('parses enabled extra usage correctly, converting cents to dollars', () => {
@@ -192,25 +203,25 @@ describe('parseExtraUsage', () => {
   // Hardening: non-numeric or negative monetary fields must not leak
   // NaN/negative values into the renderer. They'd produce "NaN%" bars or
   // a negative spend.
-  test('returns null when monthly_limit is non-numeric', () => {
+  test('monthly_limit non-numeric: on, with no limit', () => {
     const result = parseExtraUsage({
       is_enabled: true,
       monthly_limit: 'lots' as unknown as number,
     });
-    assert.equal(result, null);
+    assert.deepEqual(result, ON_WITHOUT_A_LIMIT);
   });
 
-  test('returns null when monthly_limit is negative', () => {
+  test('monthly_limit negative: on, with no limit', () => {
     const result = parseExtraUsage({
       is_enabled: true,
       monthly_limit: -500,
     });
-    assert.equal(result, null);
+    assert.deepEqual(result, ON_WITHOUT_A_LIMIT);
   });
 
-  test('returns null when monthly_limit is Infinity or NaN', () => {
-    assert.equal(parseExtraUsage({ is_enabled: true, monthly_limit: Infinity }), null);
-    assert.equal(parseExtraUsage({ is_enabled: true, monthly_limit: NaN }), null);
+  test('monthly_limit Infinity or NaN: on, with no limit', () => {
+    assert.deepEqual(parseExtraUsage({ is_enabled: true, monthly_limit: Infinity }), ON_WITHOUT_A_LIMIT);
+    assert.deepEqual(parseExtraUsage({ is_enabled: true, monthly_limit: NaN }), ON_WITHOUT_A_LIMIT);
   });
 
   test('falls back to 0 used_credits for non-numeric values rather than returning null', () => {

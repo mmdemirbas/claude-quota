@@ -115,10 +115,10 @@ export function parseExtraUsage(raw: UsageApiResponse['extra_usage']): ExtraUsag
 
   // API returns values in cents; convert to dollars. A non-numeric field
   // (e.g. schema drift or MITM-injected garbage) must not produce NaN
-  // percentages in the renderer — treat "enabled but unparseable" as if
-  // the quota were absent.
-  const monthlyLimit = parseMinorUnits(raw.monthly_limit);
-  if (monthlyLimit == null || monthlyLimit === 0) return null;
+  // percentages in the renderer, so a limit that is missing, zero or
+  // unreadable is null. The answer stays "on": a program that guards against
+  // spending real money must not read this as "no answer".
+  const monthlyLimit = parseMinorUnits(raw.monthly_limit) || null;
 
   const usedRaw = raw.used_credits ?? 0;
   const usedCredits = parseMinorUnits(usedRaw) ?? 0;

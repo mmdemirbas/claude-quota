@@ -489,6 +489,27 @@ describe('usage cache protocol v1', { skip: !isPosix }, () => {
     assert.equal(kept.at(-1)?.fetchedAt, now, 'the newest reading survives compaction');
   });
 
+  test('extra usage that is on stays on when it is read back, whatever its limit', () => {
+    for (const [written, read] of [[null, null], [0, null], ['lots', null], [undefined, null], [5, 5]]) {
+      writeEntry({
+        schemaVersion: 1,
+        timestamp: Date.now(),
+        reading: {
+          fetchedAt: Date.now(), planName: 'Max', buckets: {},
+          extraUsage: { enabled: true, monthlyLimit: written, usedCredits: 2, creditGrant: null },
+          error: null,
+        },
+        lastGood: null,
+        backoff: { rateLimitedCount: 0, retryAfterUntil: null },
+      });
+      assert.deepEqual(
+        readCachedUsage().data?.extraUsage,
+        { enabled: true, monthlyLimit: read, usedCredits: 2, creditGrant: null },
+        `written as ${String(written)}`,
+      );
+    }
+  });
+
   test('§3.1 compaction ends under the cap even when the retention window does not fit', () => {
     // The failure this pins. At the highest sustainable fetch rate, thirty days
     // of readings is larger than the size cap. An age-only compaction removes

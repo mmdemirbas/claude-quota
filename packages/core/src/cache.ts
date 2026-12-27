@@ -80,8 +80,7 @@ function extraUsageOf(v: unknown): ExtraUsageData | null {
   const num = (x: unknown): number | null =>
     typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : null;
 
-  const monthlyLimit = num(o.monthlyLimit);
-  if (monthlyLimit === null || monthlyLimit === 0) return null;
+  const monthlyLimit = num(o.monthlyLimit) || null;
   const grant = num(o.creditGrant);
   return {
     enabled: true,

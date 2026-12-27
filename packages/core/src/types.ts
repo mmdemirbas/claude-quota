@@ -129,7 +129,8 @@ export type ExtraUsageData =
   | { enabled: false }
   | {
       enabled: true;
-      monthlyLimit: number;
+      /** Dollars, above 0. null when it is on with no limit, or with one that cannot be read. */
+      monthlyLimit: number | null;
       usedCredits: number;
       /** Total prepaid credit grant in dollars. null when unknown. */
       creditGrant: number | null;

@@ -219,9 +219,13 @@ its own, which a reader sees as "unknown", never as a wrong value.
 `timeout`, `parse`, or `http-<status>`.
 
 `extraUsage` is `null` when the API omitted it, `{"enabled": false}` when extra
-usage is off, otherwise `{"enabled": true, "monthlyLimit": <dollars>,
+usage is off, otherwise `{"enabled": true, "monthlyLimit": <dollars>|null,
 "usedCredits": <dollars>, "creditGrant": <dollars>|null}`. Dollars, not the
-API's minor units.
+API's minor units. `monthlyLimit` is above 0, or `null` when extra usage is on
+and the limit is missing, zero or unreadable: never divide by it unchecked, and
+never take it for "no answer". Before 2026-12-27 such an answer was written as
+`null` for the whole field, and a reader from then still reads it so; that is
+why `schemaVersion` did not move.
 
 ---
 
