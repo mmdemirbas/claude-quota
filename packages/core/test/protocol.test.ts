@@ -68,7 +68,7 @@ describe('usage cache protocol v1', { skip: !isPosix }, () => {
   });
 
   beforeEach(() => {
-    try { fs.rmSync(usageDir(), { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(path.join(cfgDir, 'usage'), { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
   const response: UsageApiResponse = {

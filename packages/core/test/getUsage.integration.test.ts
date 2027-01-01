@@ -70,9 +70,11 @@ describe('getUsage orchestration', { skip: !isPosix }, () => {
 
   beforeEach(() => {
     // Wipe the whole shared directory plus any legacy cache, so each test
-    // starts cold and no migration fires except where a test plants one.
-    try { fs.rmSync(usageDir(), { recursive: true, force: true }); } catch { /* ignore */ }
-    try { fs.rmSync(path.dirname(legacyCachePath()), { recursive: true, force: true }); } catch { /* ignore */ }
+    // starts cold and no migration fires except where a test plants one. Both are named from
+    // this test's own folder, never from usageDir(): that one follows the environment, and
+    // without the lines in `before` it is the real ~/.claude.
+    try { fs.rmSync(path.join(cfgDir, 'usage'), { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(path.join(cfgDir, 'plugins', 'claude-quota'), { recursive: true, force: true }); } catch { /* ignore */ }
   });
 
   function readEntryFile(): CacheEntry {
